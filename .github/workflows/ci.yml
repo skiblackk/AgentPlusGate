@@ -6,6 +6,39 @@ on:
   pull_request:
 
 jobs:
+  gateway-agent:
+    name: Gateway agent (Go) · vet · test · build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: gateway
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          # Matches the go directive in gateway/go.mod.
+          go-version-file: gateway/go.mod
+          cache-dependency-path: gateway/go.sum
+      - name: gofmt
+        run: |
+          unformatted="$(gofmt -l ./cmd ./internal)"
+          if [ -n "$unformatted" ]; then
+            echo "These files need gofmt:"; echo "$unformatted"; exit 1
+          fi
+      - run: go vet ./...
+      - run: go test ./... -race
+      - name: Build static binary
+        run: CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o agentplus-gate-agent ./cmd/agentplus-gate-agent
+      - name: Assert the binary is static and runs
+        run: |
+          file agentplus-gate-agent
+          ./agentplus-gate-agent version
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agentplus-gate-agent-linux-amd64
+          path: gateway/agentplus-gate-agent
+
   build-and-test:
     name: Typecheck · Build · Live security suites
     runs-on: ubuntu-latest

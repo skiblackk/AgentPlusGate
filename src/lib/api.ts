@@ -1,5 +1,8 @@
 import { NextResponse } from 'next/server';
-import { createSupabaseServerClient } from '@/lib/supabase/server';
+import {
+  createSupabaseServerClient,
+  createSupabaseTokenClient,
+} from '@/lib/supabase/server';
 import type { ApiFailure, ApiResult } from '@/lib/types';
 
 export class ApiError extends Error {
@@ -45,10 +48,41 @@ export interface AuthContext {
   userId: string;
   email: string | null;
   supabase: Awaited<ReturnType<typeof createSupabaseServerClient>>;
+  /** How the caller proved identity. Useful for auditing. */
+  via: 'cookie' | 'bearer';
 }
 
-/** Requires a valid session; throws 401 otherwise. */
+/**
+ * Requires a valid session; throws 401 otherwise.
+ *
+ * Accepts either:
+ *   - the browser session cookie set by @supabase/ssr, or
+ *   - `Authorization: Bearer <user access token>` for non-browser clients.
+ *
+ * Both paths query through a publishable-key client, so Row Level Security
+ * applies identically. A Bearer token is verified with Supabase Auth before it
+ * is trusted; it is never decoded client-side and taken at face value.
+ */
 export async function requireUser(): Promise<AuthContext> {
+  const authHeader = (await import('next/headers')).headers().then((h) => h.get('authorization'));
+  const header = await authHeader;
+
+  if (header && header.toLowerCase().startsWith('bearer ')) {
+    const token = header.slice(7).trim();
+    if (token.length < 20) {
+      throw new ApiError('unauthenticated', 'You must be signed in to do that.', 401);
+    }
+    const scoped = createSupabaseTokenClient(token);
+    const {
+      data: { user },
+      error,
+    } = await scoped.auth.getUser(token);
+    if (error || !user) {
+      throw new ApiError('unauthenticated', 'You must be signed in to do that.', 401);
+    }
+    return { userId: user.id, email: user.email ?? null, supabase: scoped as never, via: 'bearer' };
+  }
+
   const supabase = await createSupabaseServerClient();
   const {
     data: { user },
@@ -58,7 +92,7 @@ export async function requireUser(): Promise<AuthContext> {
   if (error || !user) {
     throw new ApiError('unauthenticated', 'You must be signed in to do that.', 401);
   }
-  return { userId: user.id, email: user.email ?? null, supabase };
+  return { userId: user.id, email: user.email ?? null, supabase, via: 'cookie' };
 }
 
 /**

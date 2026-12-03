@@ -39,3 +39,21 @@ export async function getSessionUser() {
   if (error) return null;
   return user;
 }
+
+/**
+ * Supabase client bound to a caller-supplied JWT instead of a cookie session.
+ *
+ * This exists so the versioned REST API is usable by non-browser clients
+ * (the gateway agent, and later the Tauri desktop and Flutter mobile apps).
+ * It keeps RLS intact: the Auth header carries the *user's* access token with
+ * the publishable key, exactly as the cookie client does.
+ *
+ * Never pass a service/secret key here.
+ */
+export function createSupabaseTokenClient(accessToken: string) {
+  const { createClient } = require('@supabase/supabase-js') as typeof import('@supabase/supabase-js');
+  return createClient(publicEnv.supabaseUrl, publicEnv.supabasePublishableKey, {
+    global: { headers: { Authorization: `Bearer ${accessToken}` } },
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+  });
+}

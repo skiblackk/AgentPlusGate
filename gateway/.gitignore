@@ -1,0 +1,8 @@
+# Build output
+/agentplus-gate-agent
+/dist/
+
+# Never commit key material or credentials
+*.key
+*.pem
+state.json

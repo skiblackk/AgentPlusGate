@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import { cn } from '@/lib/cn';
+import type { GatewayLiveness } from '@/lib/gateway-liveness';
 import type { GatewayStatus } from '@/lib/types';
 
 export function PageHeader({
@@ -90,7 +91,7 @@ export function EmptyState({
   );
 }
 
-export function GatewayStatusChip({ status }: { status: GatewayStatus | 'stale' }) {
+export function GatewayStatusChip({ status }: { status: GatewayStatus | GatewayLiveness }) {
   const map: Record<string, { cls: string; label: string; dot: string }> = {
     online: { cls: 'chip-online', label: 'Online', dot: 'bg-emerald-400' },
     degraded: { cls: 'chip-pending', label: 'Degraded', dot: 'bg-amber-400' },
@@ -98,6 +99,7 @@ export function GatewayStatusChip({ status }: { status: GatewayStatus | 'stale' 
     offline: { cls: 'chip-offline', label: 'Offline', dot: 'bg-slate-400' },
     pending_approval: { cls: 'chip-info', label: 'Awaiting approval', dot: 'bg-cyan-400' },
     approved: { cls: 'chip-offline', label: 'Approved · no agent', dot: 'bg-slate-400' },
+    awaiting_first_heartbeat: { cls: 'chip-info', label: 'Approved · no heartbeat yet', dot: 'bg-cyan-400' },
     revoked: { cls: 'chip-danger', label: 'Revoked', dot: 'bg-red-400' },
   };
   const c = map[status] ?? map.offline;

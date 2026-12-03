@@ -1,0 +1,47 @@
+[Unit]
+Description=AgentPlus Gate gateway agent
+Documentation=https://agentplus-gate.vercel.app/help
+# Only start once the network is up; heartbeats need outbound HTTPS.
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/agentplus-gate-agent run --log-level info
+# SIGTERM stops the heartbeat loop cleanly and logs the reason.
+KillSignal=SIGTERM
+TimeoutStopSec=20
+
+# Restart policy: the agent already retries transient API failures internally
+# with jittered exponential backoff, so systemd only needs to cover process
+# deaths (OOM, binary replaced, host glitch).
+Restart=on-failure
+RestartSec=10
+
+# --- hardening --------------------------------------------------------------
+# The agent holds a bearer credential in /etc/agentplus-gate and (from Phase 3)
+# needs root to program WireGuard. Everything else is locked down.
+ProtectSystem=strict
+ReadWritePaths=/etc/agentplus-gate
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+# Uncomment when Phase 3 starts programming interfaces:
+# AmbientCapabilities=CAP_NET_ADMIN
+# CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=agentplus-gate-agent
+
+[Install]
+WantedBy=multi-user.target

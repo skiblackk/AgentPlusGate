@@ -43,14 +43,8 @@ export function modeLabel(m: string): string {
   return m === 'home_internet' ? 'Home Internet' : 'Private Network';
 }
 
-/** A gateway is only "live" if the agent said so and the heartbeat is fresh. */
-export function gatewayLiveness(g: { status: string; last_seen_at: string | null }) {
-  if (g.status === 'revoked') return 'revoked' as const;
-  if (g.status === 'pending_approval') return 'pending_approval' as const;
-  if (g.status === 'online' || g.status === 'degraded') {
-    const fresh = g.last_seen_at && Date.now() - new Date(g.last_seen_at).getTime() < 120_000;
-    if (!fresh) return 'stale' as const;
-    return g.status === 'degraded' ? ('degraded' as const) : ('online' as const);
-  }
-  return 'offline' as const;
-}
+// Gateway liveness lives in src/lib/gateway-liveness.ts so the dashboard, the
+// API and the agent contract can never disagree. Re-exported here for
+// backwards compatibility with existing imports.
+export { gatewayLiveness, livenessLabel, staleAfterMs } from '@/lib/gateway-liveness';
+export type { GatewayLiveness } from '@/lib/gateway-liveness';
