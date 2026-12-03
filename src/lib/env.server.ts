@@ -21,18 +21,40 @@ function readDotEnvLocal(key: string): string | undefined {
   }
 }
 
-function required(key: string): string {
-  const value = process.env[key] ?? readDotEnvLocal(key);
+function firstOf(...names: string[]): string | undefined {
+  for (const name of names) {
+    const value = process.env[name] ?? readDotEnvLocal(name);
+    if (value) return value;
+  }
+  return undefined;
+}
+
+function required(names: string[], label: string): string {
+  const value = firstOf(...names);
   if (!value) {
-    throw new Error(`Missing server-only environment variable ${key}.`);
+    throw new Error(`Missing server-only environment variable ${label}.`);
   }
   return value;
 }
 
-export function serviceRoleKey(): string {
-  return required('SUPABASE_SERVICE_ROLE_KEY');
+/**
+ * Secret/admin key. Supports both Supabase formats:
+ *   - `sb_secret_…` (current — new API key system)
+ *   - `eyJ…`        (legacy service_role JWT)
+ * Either one bypasses RLS, so this must never reach the browser.
+ */
+export function secretKey(): string {
+  return required(
+    ['SUPABASE_SECRET_KEY', 'SUPABASE_SERVICE_ROLE_KEY'],
+    'SUPABASE_SECRET_KEY (or SUPABASE_SERVICE_ROLE_KEY)',
+  );
+}
+
+/** JWKS endpoint for verifying Supabase-issued JWTs. Consumed starting Phase 2. */
+export function supabaseJwksUrl(): string | undefined {
+  return firstOf('SUPABASE_JWKS_URL');
 }
 
 export function gatewaySharedSecret(): string | undefined {
-  return process.env.GATEWAY_SHARED_SECRET ?? readDotEnvLocal('GATEWAY_SHARED_SECRET');
+  return firstOf('GATEWAY_SHARED_SECRET');
 }

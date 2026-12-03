@@ -13,19 +13,20 @@
  *
  * Required env:
  *   SUPABASE_URL
- *   SUPABASE_ANON_KEY
- *   SUPABASE_SERVICE_ROLE_KEY
+ *   SUPABASE_PUBLISHABLE_KEY   (falls back to SUPABASE_ANON_KEY)
+ *   SUPABASE_SECRET_KEY        (falls back to SUPABASE_SERVICE_ROLE_KEY)
  *
  * Usage: node tests/rls.test.mjs
  */
 import { randomUUID } from 'node:crypto';
 
 const URL_ = process.env.SUPABASE_URL;
-const ANON = process.env.SUPABASE_ANON_KEY;
-const SR = process.env.SUPABASE_SERVICE_ROLE_KEY;
+const ANON =
+  process.env.SUPABASE_PUBLISHABLE_KEY ?? process.env.SUPABASE_ANON_KEY;
+const SR = process.env.SUPABASE_SECRET_KEY ?? process.env.SUPABASE_SERVICE_ROLE_KEY;
 
 if (!URL_ || !ANON || !SR) {
-  console.error('Missing SUPABASE_URL / SUPABASE_ANON_KEY / SUPABASE_SERVICE_ROLE_KEY');
+  console.error('Missing SUPABASE_URL / SUPABASE_PUBLISHABLE_KEY (or SUPABASE_ANON_KEY) / SUPABASE_SECRET_KEY (or SUPABASE_SERVICE_ROLE_KEY)');
   process.exit(2);
 }
 

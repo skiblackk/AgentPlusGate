@@ -7,17 +7,18 @@
  *
  *   APP_URL              e.g. http://localhost:3000
  *   SUPABASE_URL
- *   SUPABASE_ANON_KEY
- *   SUPABASE_SERVICE_ROLE_KEY
+ *   SUPABASE_PUBLISHABLE_KEY   (falls back to SUPABASE_ANON_KEY)
+ *   SUPABASE_SECRET_KEY        (falls back to SUPABASE_SERVICE_ROLE_KEY)
  *
  * Run: node tests/api.test.mjs
  */
 const APP = process.env.APP_URL ?? 'http://localhost:3000';
 const SB = process.env.SUPABASE_URL;
-const ANON = process.env.SUPABASE_ANON_KEY;
-const SR = process.env.SUPABASE_SERVICE_ROLE_KEY;
+const ANON =
+  process.env.SUPABASE_PUBLISHABLE_KEY ?? process.env.SUPABASE_ANON_KEY;
+const SR = process.env.SUPABASE_SECRET_KEY ?? process.env.SUPABASE_SERVICE_ROLE_KEY;
 
-for (const [k, v] of Object.entries({ SUPABASE_URL: SB, SUPABASE_ANON_KEY: ANON, SUPABASE_SERVICE_ROLE_KEY: SR })) {
+for (const [k, v] of Object.entries({ SUPABASE_URL: SB, PUBLISHABLE_OR_ANON_KEY: ANON, SECRET_OR_SERVICE_KEY: SR })) {
   if (!v) { console.error(`Missing ${k}`); process.exit(2); }
 }
 

@@ -4,13 +4,13 @@ import { publicEnv } from '@/lib/env';
 
 /**
  * Supabase client bound to the incoming request's cookie session.
- * Always uses the *anon* key + the user's JWT, so every query is subject to
+ * Always uses the *publishable* key + the user's JWT, so every query is subject to
  * Row Level Security. This is the only client the web app uses for data.
  */
 export async function createSupabaseServerClient() {
   const cookieStore = await cookies();
 
-  return createServerClient(publicEnv.supabaseUrl, publicEnv.supabaseAnonKey, {
+  return createServerClient(publicEnv.supabaseUrl, publicEnv.supabasePublishableKey, {
     cookies: {
       getAll() {
         return cookieStore.getAll();
