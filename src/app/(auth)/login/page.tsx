@@ -2,13 +2,11 @@
 
 import { useState, Suspense } from 'react';
 import Link from 'next/link';
-import { useRouter, useSearchParams } from 'next/navigation';
+import { useSearchParams } from 'next/navigation';
 import { AlertCircle, Eye, EyeOff, Loader2 } from 'lucide-react';
-import { createSupabaseBrowserClient } from '@/lib/supabase/browser';
-import { mapAuthError, validateEmail } from '@/lib/auth-errors';
+import { validateEmail } from '@/lib/auth-errors';
 
 function LoginForm() {
-  const router = useRouter();
   const params = useSearchParams();
   const next = params.get('next') ?? '/dashboard';
   const [email, setEmail] = useState('');
@@ -23,20 +21,43 @@ function LoginForm() {
     const emailIssue = validateEmail(email);
     if (emailIssue) return setError(emailIssue);
     setBusy(true);
-    const supabase = createSupabaseBrowserClient();
-    const { error: signInError } = await supabase.auth.signInWithPassword({
-      email: email.trim(),
-      password,
-    });
-    if (signInError) {
-      // Mapped centrally: never leak whether the account exists, never echo
-      // a raw provider payload.
-      setError(mapAuthError(signInError, 'login').message);
+
+    // One request to our own API instead of loading the Supabase client here.
+    // The endpoint sets the session cookies and answers with where to go.
+    let res: Response;
+    try {
+      res = await fetch('/api/v1/auth/signin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: email.trim(), password, next }),
+      });
+    } catch {
+      setError('We could not reach the server. Check your connection and try again.');
       setBusy(false);
       return;
     }
-    router.replace(next.startsWith('/') ? next : '/dashboard');
-    router.refresh();
+
+    const payload = (await res.json().catch(() => null)) as
+      | { ok: true; data?: { next?: string } }
+      | { ok: false; error?: { message?: string } }
+      | null;
+
+    if (!res.ok || !payload || payload.ok !== true) {
+      // Messages are written server-side and already actionable; never show a
+      // raw provider payload, and never reveal whether the account exists.
+      setError(
+        (payload && payload.ok === false && payload.error?.message) ||
+          'We could not sign you in. Please try again.',
+      );
+      setBusy(false);
+      return;
+    }
+
+    const dest =
+      payload.data?.next && payload.data.next.startsWith('/') ? payload.data.next : next;
+    // A full navigation, not a client route change: it guarantees the browser
+    // sends the cookies the server just set on the very next request.
+    window.location.assign(dest.startsWith('/') ? dest : '/dashboard');
   }
 
   return (

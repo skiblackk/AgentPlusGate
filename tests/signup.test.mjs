@@ -60,6 +60,25 @@ async function signup(body) {
   return { status: res.status, json };
 }
 
+/** Sign in through OUR endpoint, which is what the login page now uses. */
+async function signinRoute(e, password, extra = {}) {
+  const res = await fetch(`${APP}/api/v1/auth/signin`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: e, password, ...extra }),
+  });
+  let json = null;
+  try {
+    json = await res.json();
+  } catch {
+    /* empty */
+  }
+  const raw = res.headers.getSetCookie?.() ?? [];
+  const cookie = raw.find((c) => /^sb-.*-auth-token=/.test(c)) ?? null;
+  return { status: res.status, json, cookie };
+}
+
+/** The old direct-to-Supabase check, kept to prove the two agree. */
 async function signIn(e, password) {
   const res = await fetch(`${SB}/auth/v1/token?grant_type=password`, {
     method: 'POST',
@@ -79,7 +98,12 @@ const created = [];
  * service key, exactly as an operator would.
  */
 async function resetRateLimits() {
-  for (const bucket of ['auth:signup:ip', 'auth:signup:email']) {
+  for (const bucket of [
+    'auth:signup:ip',
+    'auth:signup:email',
+    'auth:signin:ip',
+    'auth:signin:email',
+  ]) {
     await fetch(`${SB}/rest/v1/gate_rate_limits?bucket=eq.${encodeURIComponent(bucket)}`, {
       method: 'DELETE',
       headers: { apikey: SECRET, Authorization: `Bearer ${SECRET}` },
@@ -234,6 +258,68 @@ try {
     'repeated attempts for one address are rate limited',
     hammer.some((r) => r.status === 429),
     hammer.map((r) => r.status).join(','),
+  );
+
+  // ---------------------------------------------- sign-in endpoint (round 2)
+  //
+  // The login page used to import the Supabase browser client, which put ~810
+  // KB of JavaScript in front of a two-field form. It now posts here instead,
+  // so this endpoint is the whole sign-in path and is tested as such.
+  const okSignin = await signinRoute(first, password);
+  check(
+    'sign-in succeeds through the app endpoint',
+    okSignin.status === 200 && okSignin.json?.data?.signed_in === true,
+    `status=${okSignin.status}`,
+  );
+  check(
+    'sign-in sets the session cookie the server understands',
+    Boolean(okSignin.cookie) && /auth-token=/.test(okSignin.cookie ?? ''),
+    okSignin.cookie ? 'cookie present' : 'NO COOKIE',
+  );
+
+  // The cookie is only meaningful if it authenticates a real request.
+  const withCookie = await fetch(`${APP}/api/v1/profile`, {
+    headers: { Cookie: (okSignin.cookie ?? '').split(';')[0] },
+  });
+  check('the sign-in cookie authenticates API requests', withCookie.status === 200, `status=${withCookie.status}`);
+
+  const direct = await signIn(first, password);
+  check(
+    'sign-in agrees with Supabase Auth directly',
+    direct.status === 200 && Boolean(direct.json?.access_token),
+    `status=${direct.status}`,
+  );
+
+  const wrong = await signinRoute(first, 'Definitely-Not-The-Password-1');
+  const ghost = await signinRoute(email('ghost'), 'Definitely-Not-The-Password-1');
+  check(
+    'a wrong password is refused',
+    wrong.status === 401 && wrong.json?.error?.code === 'invalid_credentials',
+    `status=${wrong.status} code=${wrong.json?.error?.code}`,
+  );
+  check(
+    'an unknown address is refused identically (no account enumeration)',
+    ghost.status === wrong.status &&
+      ghost.json?.error?.code === wrong.json?.error?.code &&
+      ghost.json?.error?.message === wrong.json?.error?.message,
+    `ghost=${ghost.status}/${ghost.json?.error?.code} wrong=${wrong.status}/${wrong.json?.error?.code}`,
+  );
+
+  const badBody = await signinRoute('not-an-email', password);
+  check(
+    'a malformed sign-in payload is rejected without detail',
+    badBody.status === 422,
+    `status=${badBody.status}`,
+  );
+
+  // Brute force must stop well before any real guessing budget matters.
+  const guessEmail = email('guess');
+  const guesses = [];
+  for (let i = 0; i < 12; i++) guesses.push((await signinRoute(guessEmail, `Guess-${i}-Wrong-1`)).status);
+  check(
+    'repeated sign-in failures for one address are rate limited',
+    guesses.includes(429),
+    guesses.join(','),
   );
 
   // ------------------------------------------------------- auth still enforced
