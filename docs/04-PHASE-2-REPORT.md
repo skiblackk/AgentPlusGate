@@ -231,6 +231,8 @@ the public-key regex rejected valid 44-char base64, and the activity endpoint re
 | 6 | `touch_updated_at`/liveness now in two places (SQL + TS) | guarded only by a test | Phase 7 |
 | 7 | Repo is still public and now contains agent internals | design disclosure | your call |
 | 8 | Supabase DB password and three API keys were pasted in chat | rotate when convenient | you |
+| 9 | **Email addresses are not verified.** Signup creates accounts directly so it does not depend on the mail service; `user_metadata.email_verified` is `false` and the UI says so | someone could register an address they do not own. Must be replaced by a verified flow before public launch | Phase 7 |
+| 10 | The project's mailer is Supabase's shared SMTP, capped at ~2 messages/hour, and the connector cannot configure it | password-reset mail will fail under load until custom SMTP is set | you: configure SMTP in the dashboard |
 
 ---
 
@@ -248,6 +250,41 @@ the public-key regex rejected valid 44-char base64, and the activity endpoint re
 
 **Blocked / not attempted:** none this phase. Unlike Phase 1, a Go toolchain could be
 installed here, so the agent was really compiled and really tested.
+
+---
+
+## 9b. Sign-up fix (post-Phase-2 defect report)
+
+**Reported:** "i cant create an account".
+
+**Root cause, reproduced before changing anything:** the new project sends confirmation
+mail through Supabase's shared SMTP with `rate_limit_email_sent = 2`. Because
+`mailer_autoconfirm = false`, every signup required a delivered email, so the third signup
+in an hour returned:
+
+```
+HTTP 429 {"code":429,"error_code":"over_email_send_rate_limit","msg":"email rate limit exceeded"}
+```
+
+The account was never created and the raw error was shown to the user. A second, quieter
+bug: `example.com` addresses were accepted by the form and then rejected by Supabase with
+`email_address_invalid` — the placeholder in the email field is exactly that domain.
+
+**Fix:** `POST /api/v1/auth/signup` creates the account server-side with the service client,
+confirmed, so registration no longer depends on outbound mail. The browser then signs in
+with the password it already has. Supabase remains the only account store and the profile
+trigger still runs. `AUTH_USE_SUPABASE_CONFIRMATION=true` restores the native flow once
+custom SMTP exists.
+
+Also added: one shared error mapper for register/login/reset (no raw payloads, no account
+enumeration, every message actionable), client-side email and password validation matching
+the server, and two-layer rate limiting — 30/minute per IP (so carrier-grade NAT users are
+not locked out) plus 5/hour per address.
+
+**Verified:** `tests/signup.test.mjs` **16/16**, including a 3-signup burst, a 12-signup
+burst from one IP, and per-address limiting. Against production: signup `201`, immediate
+sign-in `200`, `/register` and `/login` `200`. Phase 1 regressions unchanged at 30/30 and
+37/37.
 
 ---
 

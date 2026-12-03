@@ -144,3 +144,22 @@ postgresql://postgres.olggwudubbybeuchjfhk:<db-password>@aws-1-eu-west-1.pooler.
 The project is not visible to the Supabase management connector (different
 organization), so schema changes must go through the pooler. The database
 password is not stored in the repository.
+
+---
+
+## Account creation and email (important)
+
+Sign-up does **not** rely on outbound email. `POST /api/v1/auth/signup` creates the account
+with the service client and marks it confirmed, so users can register even though this
+project has no custom SMTP.
+
+Consequences to be aware of:
+
+- `mailer_autoconfirm` is still `false` and the mailer is Supabase's shared SMTP
+  (`rate_limit_email_sent ≈ 2/hour`), so **Supabase-issued confirmation and
+  password-reset mail will fail under any real load**.
+- Addresses are therefore **not verified**; `user_metadata.email_verified` is `false`.
+
+To switch to the verified flow: configure a custom SMTP provider in the project's Auth
+settings, then set `AUTH_USE_SUPABASE_CONFIRMATION=true` in Vercel. The signup route will
+then refuse and the browser falls back to Supabase's native confirmation flow automatically.
