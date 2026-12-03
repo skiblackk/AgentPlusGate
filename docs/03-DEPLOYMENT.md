@@ -163,3 +163,22 @@ Consequences to be aware of:
 To switch to the verified flow: configure a custom SMTP provider in the project's Auth
 settings, then set `AUTH_USE_SUPABASE_CONFIRMATION=true` in Vercel. The signup route will
 then refuse and the browser falls back to Supabase's native confirmation flow automatically.
+
+## Function region
+
+`vercel.json` pins `regions: ["lhr1"]`. The database and Supabase Auth live in
+`eu-west-1` (Ireland), so running functions in London costs ~10–20 ms per round trip
+instead of ~75–90 ms across the Atlantic from `iad1`. Sign-up makes three sequential
+Supabase calls, which is why the difference is visible to users rather than academic.
+
+This overrides the project's dashboard default (`functionDefaultRegions: ["iad1"]`). If
+you change the region, change it in **one** place: the dashboard setting applies to
+functions that do not use the config file, so leaving them disagreeing makes latency
+depend on which function served the request.
+
+Verify at any time:
+
+```bash
+curl -sD - -o /dev/null https://agentplus-gate.vercel.app/api/v1/health | grep -i x-vercel-id
+# x-vercel-id: ...::lhr1::...   <- the region that executed the function
+```

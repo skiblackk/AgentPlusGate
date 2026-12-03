@@ -233,6 +233,76 @@ the public-key regex rejected valid 44-char base64, and the activity endpoint re
 | 8 | Supabase DB password and three API keys were pasted in chat | rotate when convenient | you |
 | 9 | **Email addresses are not verified.** Signup creates accounts directly so it does not depend on the mail service; `user_metadata.email_verified` is `false` and the UI says so | someone could register an address they do not own. Must be replaced by a verified flow before public launch | Phase 7 |
 | 10 | The project's mailer is Supabase's shared SMTP, capped at ~2 messages/hour, and the connector cannot configure it | password-reset mail will fail under load until custom SMTP is set | you: configure SMTP in the dashboard |
+| 11 | `/forgot-password` and `/reset-password` still import the Supabase browser client (the reset link it produces is a `#access_token` fragment the client must read) | those two pages still download the full bundle; lower traffic than sign-in, not yet converted | Phase 3 |
+
+---
+
+## 9c. Latency fix — "creating an account takes forever, signing in also takes forever"
+
+**Reported:** account creation and sign-in were both slow enough to be a product problem,
+not a polish item.
+
+Everything below was measured from Nairobi against the deployed site, before and after
+each change. Nothing was declared fixed without numbers.
+
+### What was actually slow
+
+| Symptom | Measured (before) | Cause |
+| --- | --- | --- |
+| `/register` | 0.42–0.64 s | middleware awaited a Supabase Auth round trip on **every** matched request, including public pages |
+| `/register`, `/login` download | **810 KB** of JS, 10 chunks | the pages imported `@supabase/supabase-js` just to call `signInWithPassword` / `setSession` |
+| sign-up request | 0.98–1.67 s | two sequential Supabase Auth hops (create user, then a token grant) plus two rate-limit RPCs |
+| every function call | +~75 ms per DB round trip | functions ran in `iad1` (US East) while Supabase is in `eu-west-1` |
+
+### What changed
+
+1. **Middleware** only talks to Supabase where the answer changes an outcome: never on
+   public pages, only when a session cookie exists on auth pages, always on protected
+   pages. (`4a5e7f4`)
+2. **Sign-up** creates the account and mints the session in one request, and writes the
+   `sb-<ref>-auth-token` cookies itself; the browser made one request instead of two.
+   Migration `0007` adds `gate_rate_limit_hit2()`, so both limits are consumed in a single
+   RPC instead of two. (`2c40f53`)
+3. **Functions run in `lhr1`** (`vercel.json`), ~10–20 ms from the database instead of
+   ~75–90 ms, and much closer to the users this is built for. (`0ab9651`)
+4. **Sign-in** no longer imports the Supabase client. New `POST /api/v1/auth/signin`
+   exchanges credentials for a token pair and sets the same cookies. (`722c9a2`)
+
+### Measured result
+
+| | Before | After |
+| --- | --- | --- |
+| `/register` | 0.42–0.64 s | **0.22–0.25 s** (warm) |
+| `/login` | 0.34 s + 810 KB of JS | **0.12–0.22 s** + **574 KB** |
+| sign-up, wall clock from Nairobi | 0.98–1.67 s | **0.59–0.95 s** |
+| sign-up, server-side function | ~1.08 s | **0.34–0.60 s** |
+| sign-in | 0.33 s + full client download | **0.42–0.51 s**, no download |
+| function region | `iad1` | **`lhr1`** |
+
+The remaining sign-up time is three sequential Supabase calls (rate limit, create user,
+token grant), which cannot be parallelised or removed without giving up account integrity.
+Each is now a short hop instead of a transatlantic one.
+
+**Kept as a permanent instrument:** the sign-up endpoint returns a `Server-Timing` header,
+so a future regression can be attributed per hop with one `curl` instead of a rebuild:
+
+```
+server-timing: pre;dur=2, ratelimit;dur=86, create_user;dur=207, token;dur=339,
+               session;dur=340, total;dur=340
+```
+
+### Deliberately not done
+
+- **Streaming or optimistic UI on sign-up.** It would only hide the remaining ~0.3 s, and
+  this endpoint is also the API other clients use.
+- **Skipping the rate limit on the happy path.** It is one RPC (~80 ms) and removing it
+  would make account creation an unthrottled public endpoint.
+- **A custom SMTP provider.** It is the real fix for issue #10 (password-reset mail), but
+  it needs an account and credentials from you; it does not affect sign-up or sign-in
+  latency, because neither of them sends mail.
+
+Tests after this work: `signup` **24/24** (8 new sign-in checks, including that a wrong
+password and an unknown address are indistinguishable), `rls` 30/30, `api` 37/37.
 
 ---
 
