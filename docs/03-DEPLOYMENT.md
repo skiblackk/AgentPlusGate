@@ -103,3 +103,44 @@ runs as build-only and the suites stay a local/manual check.
   build → **Promote to Production**.
 - Database rollback is not automatic. Migrations are additive and idempotent; to undo, apply
   the inverse by hand (`drop table public.gate_*` etc.) after exporting data.
+
+---
+
+## Database migration to `olggwudubbybeuchjfhk` (Phase 1 close-out)
+
+The Gate database was moved to a dedicated project, `olggwudubbybeuchjfhk`
+(PostgreSQL 17.12), replacing the shared `evjmldyntpadgcqxxlzp`.
+
+**What was done**
+
+1. Verified the target was empty of data before destroying anything: all 19
+   `public` tables had 0 rows, as did `auth.users`, `auth.identities` and
+   `storage.objects`. Pre-wipe table/policy inventory saved to
+   `ops/pre-wipe-inventory.txt` (outside the repo).
+2. `DROP SCHEMA public CASCADE` + recreate, restoring Supabase's grants
+   (`anon`, `authenticated`, `service_role`) and default privileges.
+3. Replayed `0001`–`0005` in order. Result: 13 `gate_*` tables, RLS enabled on
+   all 13, 28 policies, 13 functions.
+4. Restored `ALTER DATABASE postgres SET search_path TO public, extensions`,
+   which Supabase relies on for extension resolution.
+5. Vercel env vars updated: `NEXT_PUBLIC_SUPABASE_URL`,
+   `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY` (renamed, was
+   `SUPABASE_SERVICE_ROLE_KEY`), plus new `SUPABASE_JWKS_URL`.
+6. Redeployed to production and re-ran both suites against the live URL.
+
+**Verified after migration:** `health.ok = true`, database reachable, version
+`3b70789`; `/dashboard` still redirects unauthenticated; every `/api/v1`
+resource returns 401; security headers intact; `rls.test.mjs` 30/30 and
+`api.test.mjs` 37/37 (production).
+
+**Access note:** `db.olggwudubbybeuchjfhk.supabase.co` has only an IPv6 record
+and is unreachable from this sandbox. Direct Postgres access works through the
+Supavisor pooler:
+
+```
+postgresql://postgres.olggwudubbybeuchjfhk:<db-password>@aws-1-eu-west-1.pooler.supabase.com:5432/postgres
+```
+
+The project is not visible to the Supabase management connector (different
+organization), so schema changes must go through the pooler. The database
+password is not stored in the repository.
