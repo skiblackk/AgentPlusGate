@@ -11,9 +11,10 @@ no code changes are needed.
 
 | Item | Value |
 | --- | --- |
-| GitHub repository | `skiblackk/AgentPlusGate` (public, default branch `main`, currently empty) |
+| GitHub repository | `skiblackk/AgentPlusGate` — **5 commits on `main`, deployed** |
 | Vercel team | `team_ubM4GCEkGpu0VPDqadzjghjq` (Joshua's projects) |
-| Vercel project | `agentplus-gate` — `prj_7jAdqxHV43l47p6wopLhEX1ar5Ob` |
+| Vercel project | `agentplus-gate` — `prj_7jAdqxHV43l47p6wopLhEX1ar5Ob`, linked to the GitHub repo (production branch `main`) |
+| Production URL | **https://agentplus-gate.vercel.app** — live, deployment `dpl_2vmzYUxMzMHQQxSrNGnYnANYmLh4` |
 | Framework preset | `nextjs`, build `next build`, install `npm ci` |
 | `NEXT_PUBLIC_SUPABASE_URL` | set (production/preview/development) |
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | set (production/preview/development) |
@@ -26,57 +27,20 @@ The only missing step is that the repository has no commits on GitHub yet.
 
 ---
 
-## 1. Push the repository
+## 1. Push the repository — DONE
 
-The working copy is at `/home/user/agentplus-gate` with 3 commits on `main` and `origin`
-already pointing at the GitHub URL. No GitHub credentials exist inside this sandbox, so the
-push must run somewhere you control.
+The repository has 5 commits on `main` and is live. Future pushes to `main` deploy
+automatically through the existing GitHub → Vercel link (repo id `1482711325`).
 
-### Option A — one command (recommended)
+To push further changes from this workspace the token must hold **Contents: Read and write**
+(and **Workflows: Read and write** when `.github/workflows/` changes). Tokens missing the
+`Contents` permission authenticate fine but are rejected with `403` on every write — that is a
+permission scoping issue, not a git problem.
 
-In the workspace shell:
+## 2. Vercel link — DONE
 
-```bash
-cd /home/user/agentplus-gate
-GITHUB_TOKEN=ghp_xxxxxxxx ./push-to-github.sh
-```
-
-The token needs **Contents: read and write** on `skiblackk/AgentPlusGate`. The script uses it
-for a single push and immediately resets the remote to the plain HTTPS URL, so the token is
-never stored in `.git/config`.
-
-### Option B — from your own machine
-
-```bash
-git clone https://github.com/skiblackk/AgentPlusGate.git
-# copy the contents of /home/user/agentplus-gate into it (excluding node_modules, .next, .env.local)
-git add -A && git commit -m "Phase 1: web foundation" && git push origin main
-```
-
-### What gets pushed
-
-80 tracked files, ~2 MB of source. **Deliberately excluded:**
-
-- `.env.local` — ignored by `.gitignore`; it holds local keys
-- `node_modules/`, `.next/`, `*.tsbuildinfo`
-- No secrets are tracked: verified with `git ls-files | grep` for JWTs and service keys — clean.
-
----
-
-## 2. Point Vercel at the repository
-
-From the workspace I can do this in one call once the push exists (I cannot link Vercel to a
-repository that has no commits). Either:
-
-**I do it** — say the word after pushing and I will link the repo, trigger a production
-deployment and verify the result.
-
-**Or you do it** — Vercel dashboard → `agentplus-gate` → Settings → Git → Connect
-`skiblackk/AgentPlusGate`, production branch `main`. Then Deployments → Redeploy.
-
-A push to `main` will then deploy automatically on every future commit.
-
----
+The project is already connected to `skiblackk/AgentPlusGate`, production branch `main`.
+Every push to `main` creates a production deployment automatically.
 
 ## 3. Verify the deployment
 
