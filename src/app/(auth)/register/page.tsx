@@ -98,12 +98,32 @@ export default function RegisterPage() {
       return;
     }
 
-    // 2. Sign in with the credentials just used, then continue to onboarding.
+    // 2. Establish the session. The API already returned one, so normally this
+    //    is a local write with no network hop; the fallback exists only in case
+    //    the server could not mint it.
     const supabase = createSupabaseBrowserClient();
-    const { error: signInError } = await supabase.auth.signInWithPassword({
-      email: form.email.trim(),
-      password: form.password,
-    });
+    const issued = (signup.data as { session?: { access_token: string; refresh_token: string } })
+      ?.session;
+
+    let signInError = null as null | Awaited<
+      ReturnType<typeof supabase.auth.signInWithPassword>
+    >['error'];
+
+    if (issued?.access_token && issued.refresh_token) {
+      const { error: setErr } = await supabase.auth.setSession({
+        access_token: issued.access_token,
+        refresh_token: issued.refresh_token,
+      });
+      signInError = setErr;
+    }
+
+    if (!issued?.access_token || signInError) {
+      const { error } = await supabase.auth.signInWithPassword({
+        email: form.email.trim(),
+        password: form.password,
+      });
+      signInError = error;
+    }
 
     if (signInError) {
       const mapped = mapAuthError(signInError, 'signup');

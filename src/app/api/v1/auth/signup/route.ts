@@ -154,12 +154,41 @@ export const POST = handler(async (req: Request) => {
   // The gate_handle_new_user trigger has already created the profile row.
   console.log('[auth/signup] created', { user_id: data.user?.id, via: origin });
 
+  // Sign the user in here rather than making the browser do a second round trip
+  // to Supabase Auth. From Nairobi that extra hop is several hundred
+  // milliseconds of pure latency on a screen where the user is already waiting.
+  // The token is the user's own session, identical to what the client would get.
+  let session: { access_token: string; refresh_token: string } | null = null;
+  try {
+    const tokenRes = await fetch(
+      `${publicEnv.supabaseUrl}/auth/v1/token?grant_type=password`,
+      {
+        method: 'POST',
+        headers: {
+          apikey: publicEnv.supabasePublishableKey,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ email, password }),
+        // Bound the extra hop so signup can never hang on it.
+        signal: AbortSignal.timeout(8000),
+      },
+    );
+    if (tokenRes.ok) {
+      const json = (await tokenRes.json()) as { access_token?: string; refresh_token?: string };
+      if (json.access_token && json.refresh_token) {
+        session = { access_token: json.access_token, refresh_token: json.refresh_token };
+      }
+    }
+  } catch {
+    // Non-fatal: the client falls back to signing in itself.
+  }
+
   return ok(
     {
       user_id: data.user?.id ?? null,
       email,
       email_verified: false,
-      // The client signs in with the password it just sent.
+      session,
       next: '/onboarding',
       notice:
         'Account created. You can sign in immediately; we will verify your email address once mail delivery is configured.',
