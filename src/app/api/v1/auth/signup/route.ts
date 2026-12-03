@@ -1,7 +1,9 @@
+import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { fail, handler, ok } from '@/lib/api';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin';
 import { publicEnv } from '@/lib/env';
+import { buildSessionCookies, type SessionPayload } from '@/lib/auth-cookies';
 
 export const dynamic = 'force-dynamic';
 
@@ -60,18 +62,39 @@ export const POST = handler(async (req: Request) => {
   //     abuse, and it cannot be dodged by rotating source addresses.
   const minuteStart = new Date(Math.floor(Date.now() / 60000) * 60000).toISOString();
   const hourStart = new Date(Math.floor(Date.now() / 3600000) * 3600000).toISOString();
+  const ip = clientIp(req);
 
-  const { data: ipHits, error: rlErr } = await admin.rpc('gate_rate_limit_hit', {
-    p_bucket: 'auth:signup:ip',
-    p_key: clientIp(req),
-    p_window_start: minuteStart,
+  // One round trip, two buckets. Both windows are fixed and independent:
+  //   - per IP, 30/minute: generous on purpose, because many real users share
+  //     one address behind carrier-grade NAT.
+  //   - per address, 5/hour: the signal that matters for abuse and it cannot be
+  //     dodged by rotating source IPs.
+  const body0 = await req.json().catch(() => null);
+  const emailForLimit =
+    typeof (body0 as { email?: unknown } | null)?.email === 'string'
+      ? String((body0 as { email: string }).email).trim().toLowerCase()
+      : 'unknown';
+
+  const { data: rl, error: rlErr } = await admin.rpc('gate_rate_limit_hit2', {
+    p_bucket_a: 'auth:signup:ip',
+    p_key_a: ip,
+    p_window_a: minuteStart,
+    p_limit_a: 30,
+    p_bucket_b: 'auth:signup:email',
+    p_key_b: `${emailForLimit}|${ip}`,
+    p_window_b: hourStart,
+    p_limit_b: 5,
   });
   if (rlErr) return fail('rate_limit_unavailable', 'Service temporarily unavailable.', 503);
-  if (typeof ipHits === 'number' && ipHits > 30) {
+  const limits = (rl ?? {}) as { a_exceeded?: boolean; b_exceeded?: boolean };
+  if (limits.a_exceeded) {
     return fail('rate_limited', 'Too many sign-up attempts. Please wait a minute.', 429);
   }
+  if (limits.b_exceeded) {
+    return fail('rate_limited', 'Too many attempts for this address. Please try again later.', 429);
+  }
 
-  const parsed = SignupBody.safeParse(await req.json().catch(() => null));
+  const parsed = SignupBody.safeParse(body0);
   if (!parsed.success) {
     return fail('validation_failed', 'Please check your details and try again.', 422, {
       issues: parsed.error.issues.map((i) => ({
@@ -89,15 +112,6 @@ export const POST = handler(async (req: Request) => {
       'Please use a real email address — example and test domains are blocked.',
       422,
     );
-  }
-
-  const { data: emailHits } = await admin.rpc('gate_rate_limit_hit', {
-    p_bucket: 'auth:signup:email',
-    p_key: `${email}|${clientIp(req)}`,
-    p_window_start: hourStart,
-  });
-  if (typeof emailHits === 'number' && emailHits > 5) {
-    return fail('rate_limited', 'Too many attempts for this address. Please try again later.', 429);
   }
 
   if (process.env.AUTH_USE_SUPABASE_CONFIRMATION === 'true') {
@@ -158,7 +172,7 @@ export const POST = handler(async (req: Request) => {
   // to Supabase Auth. From Nairobi that extra hop is several hundred
   // milliseconds of pure latency on a screen where the user is already waiting.
   // The token is the user's own session, identical to what the client would get.
-  let session: { access_token: string; refresh_token: string } | null = null;
+  let session: SessionPayload | null = null;
   try {
     const tokenRes = await fetch(
       `${publicEnv.supabaseUrl}/auth/v1/token?grant_type=password`,
@@ -174,25 +188,58 @@ export const POST = handler(async (req: Request) => {
       },
     );
     if (tokenRes.ok) {
-      const json = (await tokenRes.json()) as { access_token?: string; refresh_token?: string };
+      const json = (await tokenRes.json()) as {
+        access_token?: string;
+        refresh_token?: string;
+        expires_in?: number;
+        expires_at?: number;
+        token_type?: string;
+        user?: unknown;
+      };
       if (json.access_token && json.refresh_token) {
-        session = { access_token: json.access_token, refresh_token: json.refresh_token };
+        // The cookie must carry the same shape the browser and server clients
+        // expect: an access token plus its expiry, and the user record, because
+        // getUser() only treats the session as live when both are present.
+        session = {
+          access_token: json.access_token,
+          refresh_token: json.refresh_token,
+          token_type: json.token_type ?? 'bearer',
+          expires_in: json.expires_in,
+          expires_at: json.expires_at ?? Math.floor(Date.now() / 1000) + (json.expires_in ?? 3600),
+          user: json.user ?? data.user ?? undefined,
+        };
       }
     }
   } catch {
     // Non-fatal: the client falls back to signing in itself.
   }
 
-  return ok(
+  const response = NextResponse.json(
     {
-      user_id: data.user?.id ?? null,
-      email,
-      email_verified: false,
-      session,
-      next: '/onboarding',
-      notice:
-        'Account created. You can sign in immediately; we will verify your email address once mail delivery is configured.',
+      ok: true,
+      data: {
+        user_id: data.user?.id ?? null,
+        email,
+        email_verified: false,
+        // Tokens are written into cookies below, never into the JSON body, so
+        // the register page does not need the Supabase client in the browser.
+        signed_in: Boolean(session),
+        next: '/onboarding',
+        notice:
+          'Account created. You can sign in immediately; we will verify your email address once mail delivery is configured.',
+      },
     },
-    201,
+    { status: 201, headers: { 'Cache-Control': 'no-store' } },
   );
+
+  if (session) {
+    for (const cookie of buildSessionCookies(
+      session,
+      publicEnv.supabaseUrl,
+    )) {
+      response.cookies.set(cookie.name, cookie.value, cookie.options);
+    }
+  }
+
+  return response;
 });

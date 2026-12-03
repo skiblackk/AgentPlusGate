@@ -3,7 +3,6 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { AlertCircle, CheckCircle2, Loader2 } from 'lucide-react';
-import { createSupabaseBrowserClient } from '@/lib/supabase/browser';
 import { mapAuthError, passwordProblem, validateEmail } from '@/lib/auth-errors';
 
 const countries = [
@@ -62,34 +61,6 @@ export default function RegisterPage() {
     }
 
     if (!signup.ok) {
-      // If the deployment is configured for native confirmation, fall back to it.
-      if (signup.error?.code === 'use_native_signup') {
-        const supabase = createSupabaseBrowserClient();
-        const { data, error: nativeError } = await supabase.auth.signUp({
-          email: form.email.trim(),
-          password: form.password,
-          options: {
-            data: { full_name: form.full_name.trim(), country: form.country },
-            emailRedirectTo: `${window.location.origin}/dashboard`,
-          },
-        });
-        if (nativeError) {
-          const mapped = mapAuthError(nativeError, 'signup');
-          setError(mapped.message);
-          setBlocked(Boolean(mapped.operatorAction));
-          setBusy(false);
-          return;
-        }
-        if (data.session) {
-          setDone('signedin');
-          window.location.assign('/onboarding');
-        } else {
-          setDone('confirm');
-        }
-        setBusy(false);
-        return;
-      }
-
       const mapped = signup.error?.message
         ? { message: signup.error.message, operatorAction: false }
         : mapAuthError(null, 'signup');
@@ -98,44 +69,11 @@ export default function RegisterPage() {
       return;
     }
 
-    // 2. Establish the session. The API already returned one, so normally this
-    //    is a local write with no network hop; the fallback exists only in case
-    //    the server could not mint it.
-    const supabase = createSupabaseBrowserClient();
-    const issued = (signup.data as { session?: { access_token: string; refresh_token: string } })
-      ?.session;
-
-    let signInError = null as null | Awaited<
-      ReturnType<typeof supabase.auth.signInWithPassword>
-    >['error'];
-
-    if (issued?.access_token && issued.refresh_token) {
-      const { error: setErr } = await supabase.auth.setSession({
-        access_token: issued.access_token,
-        refresh_token: issued.refresh_token,
-      });
-      signInError = setErr;
-    }
-
-    if (!issued?.access_token || signInError) {
-      const { error } = await supabase.auth.signInWithPassword({
-        email: form.email.trim(),
-        password: form.password,
-      });
-      signInError = error;
-    }
-
-    if (signInError) {
-      const mapped = mapAuthError(signInError, 'signup');
-      setError(
-        `Your account was created, but we could not sign you in automatically. ${mapped.message}`,
-      );
-      setBusy(false);
-      return;
-    }
-
+    // The session cookie was set by the API response. Nothing else to do in the
+    // browser: no second request, and no Supabase client on this page.
+    const signedIn = Boolean((signup.data as { signed_in?: boolean })?.signed_in);
     setDone('signedin');
-    window.location.assign('/onboarding');
+    window.location.assign(signedIn ? '/onboarding' : '/login?created=1');
     setBusy(false);
   }
 
@@ -145,12 +83,11 @@ export default function RegisterPage() {
         <div className="mx-auto grid h-14 w-14 place-items-center rounded-2xl border border-emerald-500/25 bg-emerald-500/10">
           <CheckCircle2 className="h-6 w-6 text-emerald-400" />
         </div>
-        <h1 className="mt-6 text-[24px] font-semibold tracking-tight text-white">Check your inbox</h1>
+        <h1 className="mt-6 text-[24px] font-semibold tracking-tight text-white">Account created</h1>
         <p className="mt-3 text-sm leading-relaxed text-slate-400">
-          We sent a confirmation link to <strong className="text-slate-200">{form.email}</strong>.
-          Open it to activate your account, then come back and sign in.
+          Signing you in and setting up <strong className="text-slate-200">{form.email}</strong>…
         </p>
-        <Link href="/login" className="btn-secondary mt-7 w-full">Back to sign in</Link>
+        <Link href="/login" className="btn-secondary mt-7 w-full">Continue to sign in</Link>
       </div>
     );
   }
