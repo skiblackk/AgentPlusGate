@@ -1,0 +1,35 @@
+{
+  "name": "agentplus-gate",
+  "version": "1.0.0-phase1",
+  "private": true,
+  "description": "AgentPlus Gate \u2014 Connect to home. From anywhere.",
+  "scripts": {
+    "dev": "next dev -H 0.0.0.0 -p 3000",
+    "build": "next build",
+    "start": "next start -H 0.0.0.0 -p 3000",
+    "typecheck": "tsc --noEmit",
+    "test:security": "node tests/rls.test.mjs",
+    "test:api": "node tests/api.test.mjs",
+    "test": "npm run typecheck && npm run test:security && npm run test:api"
+  },
+  "dependencies": {
+    "@supabase/ssr": "0.5.2",
+    "@supabase/supabase-js": "^2.109.0",
+    "clsx": "2.1.1",
+    "lucide-react": "0.469.0",
+    "next": "^16.5.0",
+    "react": "19.0.0",
+    "react-dom": "19.0.0",
+    "tailwind-merge": "2.6.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "22.10.5",
+    "@types/react": "19.0.7",
+    "@types/react-dom": "19.0.3",
+    "autoprefixer": "10.4.20",
+    "postcss": "^8.5.34",
+    "tailwindcss": "3.4.17",
+    "typescript": "5.7.3"
+  }
+}
