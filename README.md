@@ -1,5 +1,7 @@
 # AgentPlus Gate
 
+[![CI](https://github.com/skiblackk/AgentPlusGate/actions/workflows/ci.yml/badge.svg)](https://github.com/skiblackk/AgentPlusGate/actions/workflows/ci.yml)
+
 **Connect to home. From anywhere.**
 A product by AgentPlus · Nairobi, Kenya
 
@@ -91,6 +93,8 @@ agentplus-gate/
 ## Local development
 
 ```bash
+git clone https://github.com/skiblackk/AgentPlusGate.git
+cd AgentPlusGate
 npm install
 cp .env.example .env.local        # fill in the four values
 npm run dev                       # http://localhost:3000

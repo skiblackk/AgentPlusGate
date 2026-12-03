@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build-and-test:
+    name: Typecheck · Build · Live security suites
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+      SUPABASE_ANON_KEY: ${{ secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+      APP_URL: http://localhost:3000
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Production build
+        run: npm run build
+
+      - name: Dependency audit (production deps must be clean)
+        run: npm audit --omit=dev
+
+      - name: Database tenancy + guard-rail suite
+        if: ${{ env.SUPABASE_URL != '' }}
+        run: node tests/rls.test.mjs
+
+      - name: Start app
+        if: ${{ env.SUPABASE_URL != '' }}
+        run: npm run start &
+
+      - name: Wait for app
+        if: ${{ env.SUPABASE_URL != '' }}
+        run: npx --yes wait-on@8 http://localhost:3000/api/v1/health --timeout 60000
+
+      - name: Authenticated API suite
+        if: ${{ env.SUPABASE_URL != '' }}
+        run: node tests/api.test.mjs
