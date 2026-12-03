@@ -53,6 +53,17 @@ function clientIp(req: Request): string {
 }
 
 export const POST = handler(async (req: Request) => {
+  // Per-hop timings, exposed as Server-Timing so latency can be attributed
+  // from the outside instead of guessed at. Cheap: two numbers and a header.
+  const t0 = performance.now();
+  const marks: [string, number][] = [];
+  const mark = (name: string) => marks.push([name, Math.round(performance.now() - t0)]);
+  const timing = () => {
+    const parts = marks.map(([n, ms]) => `${n};dur=${ms}`);
+    parts.push(`total;dur=${Math.round(performance.now() - t0)}`);
+    return parts.join(', ');
+  };
+
   const admin = createSupabaseAdminClient();
 
   // Two limits, because either one alone is wrong:
@@ -75,6 +86,7 @@ export const POST = handler(async (req: Request) => {
       ? String((body0 as { email: string }).email).trim().toLowerCase()
       : 'unknown';
 
+  mark('pre');
   const { data: rl, error: rlErr } = await admin.rpc('gate_rate_limit_hit2', {
     p_bucket_a: 'auth:signup:ip',
     p_key_a: ip,
@@ -85,6 +97,7 @@ export const POST = handler(async (req: Request) => {
     p_window_b: hourStart,
     p_limit_b: 5,
   });
+  mark('ratelimit');
   if (rlErr) return fail('rate_limit_unavailable', 'Service temporarily unavailable.', 503);
   const limits = (rl ?? {}) as { a_exceeded?: boolean; b_exceeded?: boolean };
   if (limits.a_exceeded) {
@@ -139,6 +152,7 @@ export const POST = handler(async (req: Request) => {
     app_metadata: { provider: 'email', providers: ['email'] },
   });
 
+  mark('create_user');
   if (error) {
     const code = (error.code ?? '').toLowerCase();
     const msg = (error.message ?? '').toLowerCase();
@@ -187,6 +201,7 @@ export const POST = handler(async (req: Request) => {
         signal: AbortSignal.timeout(8000),
       },
     );
+    mark('token');
     if (tokenRes.ok) {
       const json = (await tokenRes.json()) as {
         access_token?: string;
@@ -214,6 +229,8 @@ export const POST = handler(async (req: Request) => {
     // Non-fatal: the client falls back to signing in itself.
   }
 
+  mark('session');
+
   const response = NextResponse.json(
     {
       ok: true,
@@ -229,7 +246,10 @@ export const POST = handler(async (req: Request) => {
           'Account created. You can sign in immediately; we will verify your email address once mail delivery is configured.',
       },
     },
-    { status: 201, headers: { 'Cache-Control': 'no-store' } },
+    {
+      status: 201,
+      headers: { 'Cache-Control': 'no-store', 'Server-Timing': timing() },
+    },
   );
 
   if (session) {
