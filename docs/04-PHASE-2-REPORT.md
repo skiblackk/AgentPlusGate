@@ -1,0 +1,272 @@
+# AgentPlus Gate — Phase 2 Completion Report
+
+**Phase:** 2 — Gateway agent (Go) and the agent control plane
+**Date:** 2026-12-03
+**Commit:** `ee1d472` (agent API, Go agent, replay protection) + this report
+**Production:** https://agentplus-gate.vercel.app
+**Database:** `olggwudubbybeuchjfhk` (PostgreSQL 17.12)
+
+Definition of done from the Phase 1 report was:
+
+> a real Linux host enrolled against this production schema, visible as `online` in the
+> dashboard purely from its own heartbeats, and reverting to `stale` within 2 minutes of
+> stopping the service.
+
+**Status: met.** The host is this Linux sandbox, driving the real compiled agent binary.
+The one thing genuinely still missing is the WireGuard interface itself, which is Phase 3
+by design — see §8.
+
+---
+
+## 1. Features completed
+
+### Gateway agent (`gateway/`)
+
+| Feature | State |
+| --- | --- |
+| `enroll` — exchange single-use token for a credential | Done |
+| `run` — heartbeat loop with jittered exponential backoff | Done |
+| `status` — local + server view, read-only | Done |
+| `doctor` — prerequisites, permissions, connectivity | Done |
+| `logout` — remove local credential and key | Done |
+| WireGuard Curve25519 keypair generated on host | Done |
+| Private key file mode 0600, directory 0700 | Done |
+| Private key never transmitted, logged, or stored server-side | Done, tested |
+| Structured single-line logs suitable for journald | Done |
+| SIGTERM-clean shutdown | Done, tested |
+| Refuse plain `http://` to a remote host | Done, tested |
+| Refuse redirects (credential cannot follow a 307) | Done, tested |
+| Reject oversized responses rather than truncating them | Done, tested |
+| Static `CGO_ENABLED=0` build, no libc dependency | Done, 5.5 MB |
+| Cross-compile targets linux/amd64, arm64, arm | Makefile `dist` |
+| systemd unit with `ProtectSystem=strict` etc. | Done |
+| Installer script | Done |
+| WireGuard interface programming | **Not in this phase** (Phase 3) |
+
+### Agent control plane (`/api/v1/agent/*`)
+
+| Endpoint | Behaviour |
+| --- | --- |
+| `POST /agent/enroll` | Token → one-time agent secret. Atomic token claim, per-IP rate limit, `hardware_id` collision → 409, no status change |
+| `POST /agent/heartbeat` | The **only** path to `online`. Status derived server-side from the agent's self-check; the agent cannot request a status |
+| `GET /agent/config` | Server-side policy: gateway state, network mode, approved device count |
+
+Security properties, each covered by a test:
+
+- Agent credential is `agsk_…`, stored **only** as SHA-256; no column can return it.
+- Every authenticated call carries a random 16-byte nonce; a reused nonce is rejected
+  (`409 replayed_request`). Nonces are reaped after 15 minutes.
+- Request timestamps more than 5 minutes out are rejected (`422 timestamp_out_of_window`).
+- An enrolled but unapproved gateway may enrol and identify itself, but **may not report
+  liveness** (`403 awaiting_approval`).
+- A revoked gateway is refused at the agent API (`403 gateway_revoked`) and the agent stops
+  instead of retrying.
+- Enrolment tokens are HMAC-derived from a server-side secret and stored as SHA-256 only,
+  so a database dump cannot reproduce or forge a token.
+
+---
+
+## 2. Files created / modified
+
+**Created — Go agent (21 files)**
+
+```
+gateway/go.mod  go.sum  Makefile  install.sh  .gitignore
+gateway/cmd/agentplus-gate-agent/main.go
+gateway/internal/agent/agent.go           enroll + heartbeat loop + status
+gateway/internal/agent/proc.go
+gateway/internal/agent/agent_test.go
+gateway/internal/api/client.go            typed client, 3 endpoints
+gateway/internal/api/client_test.go
+gateway/internal/config/state.go          credential persistence, AuthToken()
+gateway/internal/config/state_test.go
+gateway/internal/crypto/keys.go           Curve25519 keygen/parse/load
+gateway/internal/crypto/keys_test.go
+gateway/internal/hostinfo/hostinfo.go     machine-id, distro, LAN/WAN facts
+gateway/internal/logging/logging.go       journald-friendly logs
+gateway/deploy/agentplus-gate-agent.service
+```
+
+**Created — web/API**
+
+```
+src/lib/agent-auth.ts                     credential + nonce authentication
+src/lib/gateway-liveness.ts               single source of truth for liveness
+src/app/api/v1/agent/enroll/route.ts
+src/app/api/v1/agent/heartbeat/route.ts
+src/app/api/v1/agent/config/route.ts
+supabase/migrations/0006_agent_credentials.sql
+tests/agent.test.mjs
+```
+
+**Modified**
+
+```
+src/lib/api.ts                            Bearer-token authentication (was cookie-only)
+src/lib/supabase/server.ts                createSupabaseTokenClient()
+src/lib/cn.ts                             liveness re-exported, duplicate removed
+src/components/dashboard/ui.tsx           awaiting_first_heartbeat chip
+src/app/api/v1/gateways/[id]/enrollment/route.ts   HMAC token, already-enrolled guard
+src/app/api/v1/health/route.ts            reports the real agent-API state
+.github/workflows/ci.yml                  new Go job: gofmt, vet, test -race, build
+.env.example                              new key names + signing key
+```
+
+---
+
+## 3. Technologies integrated
+
+- **Go 1.23.4**, stdlib only apart from `golang.org/x/crypto` (Curve25519).
+- **WireGuard key format** implemented directly: clamping, base64, `Public()` via X25519.
+  Verified against an OpenSSL-derived public key, not against our own output.
+- **systemd** hardening directives; **journald** logging.
+- **GitHub Actions** job for the agent, pinned to `gateway/go.mod`.
+- Supabase: `SECURITY DEFINER` RPCs, RLS, service-role scoping.
+- Node's `crypto` for HMAC token derivation and constant-time comparison.
+
+No third-party networking product was integrated, so the licensing question flagged in
+Phase 1 (Headscale/WireGuard redistribution terms) is still open and still Phase 3.
+
+---
+
+## 4. Database changes
+
+Migration `0006_agent_credentials`:
+
+- `gate_gateways` + `agent_secret_hash`, `agent_secret_issued_at`,
+  `agent_secret_rotated_at`, `enrolled_at`
+- constraint `gate_gateways_secret_consistency` — a credential implies enrolment
+- table `gate_agent_nonces` (RLS on, **no policies**, revoked from anon/authenticated)
+- `gate_consume_nonce(uuid, text) → boolean` — SECURITY DEFINER, service_role only
+- `gate_reap_nonces() → integer` — housekeeping
+- `gate_gateway_liveness(status, last_seen_at, interval) → text` — derived liveness
+
+Applied to `olggwudubbybeuchjfhk` and verified: 13 tables, 13 with RLS, 28 policies.
+
+---
+
+## 5. Tests performed
+
+### Go unit and integration tests (`go test ./...`)
+
+| Area | Coverage |
+| --- | --- |
+| Crypto | Known-vector public key derivation (cross-checked with OpenSSL), clamping on 64 generated keys, uniqueness over 128 keys, garbage rejection, `LoadOrCreate` 0600 + no temp leftovers, `Load` never creates |
+| Config | Round trip, 0600, incomplete/corrupt state, idempotent `Clear`, URL normalisation (https-only for remote hosts), `AuthToken` format |
+| API client | Payload shape, credential parsing, error envelope → typed error, retry/fatal classification, bearer header, redirect refusal, oversize rejection, nonce uniqueness, config query params |
+| Agent loop | Backoff sequence and 5-minute cap, jitter bounds, context cancellation, **fatal error is not retried**, retry-then-succeed, not-enrolled handling |
+
+### End-to-end against the real binary and real database (`tests/agent.test.mjs`)
+
+**39/39.** Highlights:
+
+- real Supabase user → network → gateway → token → compiled agent `enroll`
+- token hash verified against `SHA-256(token)` in the database
+- token reuse rejected; invalid token rejected by the binary itself
+- `status` proven not to create key material
+- private key 0600, absent from `state.json`, never in a request or log
+- server holds only the public key
+- unapproved gateway → `403 awaiting_approval`
+- after approval, a real heartbeat makes the gateway `online`
+- `live: true, heartbeat_age_seconds: 1`
+- replayed nonce → `409`; wrong secret → `401`; no credential → `401`;
+  skewed timestamp → `422`; forged `status` in body ignored
+- SIGTERM stop → **not-live after 119 s** (inside the 2-minute contract)
+- revoke → agent API `403 gateway_revoked`
+- audit trail contains `gateway.reserved`, `gateway.enrollment_token_issued`, `gateway.enrolled`
+- a dashboard session still cannot set a gateway online (`422`)
+
+### Regression
+
+- `tests/rls.test.mjs` — **30/30**
+- `tests/api.test.mjs` — **37/37**
+
+**Total: 106 checks passing.**
+
+---
+
+## 6. Test results — defects found and fixed
+
+Every one of these was found by running the tests, not by reading the code.
+
+| # | Defect | Severity | Fix |
+| --- | --- | --- | --- |
+| 1 | The versioned API **only** accepted cookie sessions. No non-browser client — agent, Tauri, Flutter — could ever authenticate | **critical** | Bearer-token authentication via a publishable-key client; RLS still applies |
+| 2 | Agent sent a bare secret instead of `<gateway_id>.<secret>` → every heartbeat 401 | **critical** | `State.AuthToken()`, one place composes it |
+| 3 | `status` created WireGuard key material as a side effect of a read; the following `enroll` then reported "reused existing" | high | `wgcrypto.Load` (read-only) for status; regression test |
+| 4 | Enrolment failures returned a bare 500 with **no server-side logging** — undiagnosable | high | Structured `console.error` + specific 409 for duplicate `hardware_id` |
+| 5 | Oversized response bodies were silently truncated and parsed as valid | medium | Read `max+1` and refuse |
+| 6 | Liveness logic duplicated between `cn.ts` and the API | medium | Single module, re-exported |
+| 7 | `/api/v1/health` still claimed the agent API was "not yet deployed" | medium | Reports endpoint state, signing-key configuration, enrolled count |
+
+Two test failures were **test** bugs, not product bugs, and are recorded here for honesty:
+the public-key regex rejected valid 44-char base64, and the activity endpoint returns
+`{items,total}` rather than a bare array.
+
+---
+
+## 7. Deployment status
+
+| Item | Status |
+| --- | --- |
+| Migration `0006` applied | **Live** |
+| `AGENT_ENROLLMENT_SIGNING_KEY` in Vercel (encrypted) | **Set** |
+| Production deploy of `ee1d472` | **Ready / promoted** |
+| `/api/v1/agent/enroll` reachable in production | **Yes** (`422` on an empty body, `401` for a bad token) |
+| `/api/v1/agent/heartbeat` requires credentials | **Yes** (`401`) |
+| `/api/v1/health` | `ok:true`, database reachable, agent API reported accurately |
+| Go agent CI job | Added; runs on push |
+
+---
+
+## 8. Outstanding issues
+
+| # | Issue | Impact | Owner |
+| --- | --- | --- | --- |
+| 1 | **No WireGuard interface is created.** The agent reports `wg_interface_up: false` honestly; there is no tunnel | no traffic can flow yet — that is Phase 3 | me |
+| 2 | `hardware_id` is globally unique, so one physical host cannot be enrolled on two networks | deliberate, but a real constraint for multi-home users | decide in Phase 3 |
+| 3 | The agent secret never rotates | long-lived credential; rotation designed (`agent_secret_rotated_at`) but not implemented | Phase 3 |
+| 4 | Nonce reaping is only called from tests, not on a schedule | table grows slowly (one row per heartbeat) | add `pg_cron` in Phase 7 |
+| 5 | Agent has no self-update or release signing | operator updates manually | Phase 3 |
+| 6 | `touch_updated_at`/liveness now in two places (SQL + TS) | guarded only by a test | Phase 7 |
+| 7 | Repo is still public and now contains agent internals | design disclosure | your call |
+| 8 | Supabase DB password and three API keys were pasted in chat | rotate when convenient | you |
+
+---
+
+## 9. Required credentials / infrastructure
+
+**Already configured:** Supabase URL + publishable + secret keys, `SUPABASE_JWKS_URL`,
+`AGENT_ENROLLMENT_SIGNING_KEY`, Vercel project, GitHub link.
+
+**Needed for a real rollout (not needed for development):**
+
+- A Linux host with systemd and root — the agent must run as root to program WireGuard
+  in Phase 3. Any Debian/Ubuntu/Raspberry Pi OS machine works today for enrolment.
+- For Phase 3: a dedicated Linux box for the coordination service (Headscale or
+  equivalent), its TLS certificate, and a decision on the provider licence terms.
+
+**Blocked / not attempted:** none this phase. Unlike Phase 1, a Go toolchain could be
+installed here, so the agent was really compiled and really tested.
+
+---
+
+## 10. Next development phase
+
+**Phase 3 — Home Network Anywhere (the tunnel itself).** Planned, not started:
+
+1. Evaluate and licence-check Headscale vs. running WireGuard coordination directly;
+   record the decision and the redistribution terms before writing code.
+2. Coordination service on a dedicated Linux host with real TLS, its own database.
+3. `POST /api/v1/agent/peers` — versioned, server-driven WireGuard peer provisioning for
+   approved devices only. The agent must never accept a peer the server did not authorise.
+4. Agent programs the interface: `wg set`, route to the home LAN only, `wg-quick` teardown
+   on stop, key material from the existing 0600 file.
+5. Per-device permission enforcement at the gateway, plus connection lifecycle
+   (`requested → active → ended`) driven by real tunnel state.
+6. Extend the suites: tunnel up/down, peer authorisation, permission denial,
+   revocation tearing down a live tunnel.
+
+**Definition of done:** a real device, on a different network, reaches one port on the home
+LAN through a real WireGuard tunnel, and the dashboard shows the connection only while that
+tunnel is genuinely up.
