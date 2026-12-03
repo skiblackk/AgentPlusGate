@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { AlertCircle, Eye, EyeOff, Loader2 } from 'lucide-react';
 import { createSupabaseBrowserClient } from '@/lib/supabase/browser';
+import { mapAuthError, validateEmail } from '@/lib/auth-errors';
 
 function LoginForm() {
   const router = useRouter();
@@ -19,6 +20,8 @@ function LoginForm() {
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
+    const emailIssue = validateEmail(email);
+    if (emailIssue) return setError(emailIssue);
     setBusy(true);
     const supabase = createSupabaseBrowserClient();
     const { error: signInError } = await supabase.auth.signInWithPassword({
@@ -26,12 +29,9 @@ function LoginForm() {
       password,
     });
     if (signInError) {
-      // Do not leak whether the account exists.
-      setError(
-        signInError.message.toLowerCase().includes('invalid login')
-          ? 'Email or password is incorrect.'
-          : signInError.message,
-      );
+      // Mapped centrally: never leak whether the account exists, never echo
+      // a raw provider payload.
+      setError(mapAuthError(signInError, 'login').message);
       setBusy(false);
       return;
     }

@@ -4,6 +4,7 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { AlertCircle, CheckCircle2, Loader2, Mail } from 'lucide-react';
 import { createSupabaseBrowserClient } from '@/lib/supabase/browser';
+import { mapAuthError, validateEmail } from '@/lib/auth-errors';
 
 export default function ForgotPasswordPage() {
   const [email, setEmail] = useState('');
@@ -14,6 +15,8 @@ export default function ForgotPasswordPage() {
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
+    const emailIssue = validateEmail(email);
+    if (emailIssue) return setError(emailIssue);
     setBusy(true);
     const supabase = createSupabaseBrowserClient();
     const { error: resetError } = await supabase.auth.resetPasswordForEmail(email.trim(), {
@@ -21,7 +24,11 @@ export default function ForgotPasswordPage() {
     });
     setBusy(false);
     if (resetError) {
-      setError(resetError.message);
+      const mapped = mapAuthError(resetError, 'reset');
+      // An unconfirmed account is not a security secret: this user just signed
+      // up, so telling them why the mail did not arrive is more useful than a
+      // generic message.
+      setError(mapped.message);
       return;
     }
     // Always show success: never disclose whether the address is registered.

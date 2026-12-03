@@ -4,6 +4,7 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { AlertCircle, CheckCircle2, Loader2 } from 'lucide-react';
 import { createSupabaseBrowserClient } from '@/lib/supabase/browser';
+import { mapAuthError, passwordProblem, validateEmail } from '@/lib/auth-errors';
 
 const countries = [
   'Kenya', 'Uganda', 'Tanzania', 'Rwanda', 'Nigeria', 'South Africa', 'Egypt',
@@ -15,11 +16,14 @@ export default function RegisterPage() {
   const [form, setForm] = useState({ full_name: '', email: '', password: '', country: 'Kenya' });
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<null | 'confirm' | 'signedin'>(null);
+  const [blocked, setBlocked] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
     setForm((f) => ({ ...f, [k]: e.target.value }));
 
+  // Advisory only: the buttons are not blocked on this. The server enforces the
+  // real policy, and the account is not created until it agrees.
   const strength = passwordScore(form.password);
 
   async function onSubmit(e: React.FormEvent) {
@@ -27,38 +31,91 @@ export default function RegisterPage() {
     setError(null);
 
     if (form.full_name.trim().length < 2) return setError('Please enter your full name.');
-    if (strength < 3) {
-      return setError('Choose a stronger password: at least 10 characters with letters and numbers.');
-    }
+
+    const emailIssue = validateEmail(form.email);
+    if (emailIssue) return setError(emailIssue);
+
+    const pwIssue = passwordProblem(form.password);
+    if (pwIssue) return setError(pwIssue);
 
     setBusy(true);
+
+    // 1. Create the account server-side, so sign-up does not depend on the
+    //    project's outbound mail allowance.
+    let signup: { ok: boolean; error?: { message: string; code?: string }; data?: unknown };
+    try {
+      const res = await fetch('/api/v1/auth/signup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: form.email.trim(),
+          password: form.password,
+          full_name: form.full_name.trim(),
+          country: form.country,
+        }),
+      });
+      signup = await res.json();
+    } catch {
+      setError('Could not reach the service. Check your connection and try again.');
+      setBusy(false);
+      return;
+    }
+
+    if (!signup.ok) {
+      // If the deployment is configured for native confirmation, fall back to it.
+      if (signup.error?.code === 'use_native_signup') {
+        const supabase = createSupabaseBrowserClient();
+        const { data, error: nativeError } = await supabase.auth.signUp({
+          email: form.email.trim(),
+          password: form.password,
+          options: {
+            data: { full_name: form.full_name.trim(), country: form.country },
+            emailRedirectTo: `${window.location.origin}/dashboard`,
+          },
+        });
+        if (nativeError) {
+          const mapped = mapAuthError(nativeError, 'signup');
+          setError(mapped.message);
+          setBlocked(Boolean(mapped.operatorAction));
+          setBusy(false);
+          return;
+        }
+        if (data.session) {
+          setDone('signedin');
+          window.location.assign('/onboarding');
+        } else {
+          setDone('confirm');
+        }
+        setBusy(false);
+        return;
+      }
+
+      const mapped = signup.error?.message
+        ? { message: signup.error.message, operatorAction: false }
+        : mapAuthError(null, 'signup');
+      setError(mapped.message);
+      setBusy(false);
+      return;
+    }
+
+    // 2. Sign in with the credentials just used, then continue to onboarding.
     const supabase = createSupabaseBrowserClient();
-    const { data, error: signUpError } = await supabase.auth.signUp({
+    const { error: signInError } = await supabase.auth.signInWithPassword({
       email: form.email.trim(),
       password: form.password,
-      options: {
-        data: { full_name: form.full_name.trim(), country: form.country },
-        emailRedirectTo: `${window.location.origin}/dashboard`,
-      },
     });
 
-    if (signUpError) {
+    if (signInError) {
+      const mapped = mapAuthError(signInError, 'signup');
       setError(
-        signUpError.message.toLowerCase().includes('already registered')
-          ? 'An account with this email already exists. Try signing in instead.'
-          : signUpError.message,
+        `Your account was created, but we could not sign you in automatically. ${mapped.message}`,
       );
       setBusy(false);
       return;
     }
 
-    // Supabase returns a user with no session when email confirmation is required.
-    if (data.session) {
-      setDone('signedin');
-      window.location.assign('/onboarding');
-    } else {
-      setDone('confirm');
-    }
+    setDone('signedin');
+    window.location.assign('/onboarding');
     setBusy(false);
   }
 
@@ -90,6 +147,13 @@ export default function RegisterPage() {
           <div role="alert" className="flex items-start gap-2.5 rounded-xl border border-red-500/25 bg-red-500/10 px-3.5 py-3 text-[13px] text-red-200">
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
             <span>{error}</span>
+          </div>
+        )}
+
+        {blocked && (
+          <div className="rounded-xl border border-white/[0.08] bg-white/[0.03] px-3.5 py-3 text-[12px] leading-relaxed text-slate-400">
+            Nothing was charged and no partial account was created. If this keeps happening, contact
+            support with the time you tried — the problem is on our side, not yours.
           </div>
         )}
 
