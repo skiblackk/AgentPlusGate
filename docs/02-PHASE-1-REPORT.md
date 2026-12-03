@@ -174,21 +174,28 @@ npm audit --omit=dev   0 vulnerabilities
 | Vercel project `agentplus-gate` | **Created** (`prj_7jAdqxHV43l47p6wopLhEX1ar5Ob`) |
 | Vercel env vars (4) | **Configured** (service key stored encrypted) |
 | Production build artifact | **Built successfully locally** |
-| Vercel deployment (public URL) | **Not completed** — blocker below |
-| Running preview in this workspace | **Live on port 3000** |
+| GitHub repository | **Populated** — `skiblackk/AgentPlusGate`, 6 commits on `main` |
+| Vercel ↔ GitHub link | **Live** — production branch `main`, pushes auto-deploy |
+| Vercel deployment (public URL) | **Live** — https://agentplus-gate.vercel.app |
 
-### Deployment blocker (requires your action)
+### Deployment: completed
 
-The Vercel connector rejects file-upload deployments (`files[0].data should be string`), and
-no GitHub connector is available in this session, so I could not push the build to
-`agentplus-gate.vercel.app`. Two working paths:
+Deployment `dpl_2vmzYUxMzMHQQxSrNGnYnANYmLh4` reached **READY / PROMOTED** and holds the
+production alias `agentplus-gate.vercel.app`. Build: `next build` (Turbopack), ~39 s.
 
-1. **Git (recommended):** push `/home/user/agentplus-gate` to a GitHub repository and link it
-   to the existing Vercel project. Build settings are already `nextjs` / `next build`.
-2. **CLI:** `cd agentplus-gate && npx vercel --prod --token <YOUR_VERCEL_TOKEN>`.
+Verified against the live deployment (not locally):
 
-Everything the deployment needs (env vars, framework preset, build command) is already in
-place, so either path should produce a green production deployment without further changes.
+| Check | Result |
+| --- | --- |
+| `/api/v1/health` | `ok: true`, `version ec7d430`, database reachable |
+| `/`, `/login`, `/register`, `/forgot-password`, `/help` | `200` |
+| `/dashboard` unauthenticated | `307` → `/login?next=%2Fdashboard` |
+| All five `/api/v1/*` resources unauthenticated | `401` |
+| Security headers | `nosniff`, HSTS, `SAMEORIGIN`, `referrer-policy` present |
+| `tests/api.test.mjs` against production | **37/37 passed** |
+
+The tunnel-provider health check correctly reports `ok: false` ("phase 3 — not provisioned") and
+the gateway agent check reports "phase 2 — not yet deployed". Neither is mocked.
 
 ---
 
@@ -196,15 +203,14 @@ place, so either path should produce a green production deployment without furth
 
 | # | Issue | Impact | Owner |
 | --- | --- | --- | --- |
-| 1 | Vercel deployment needs Git link or CLI token | no public URL yet | you |
-| 2 | Supabase free plan is at its project cap, so Gate shares a project with the legacy AgentPlus site | namespace isolation is strict (`gate_*`), but a dedicated project is better for production | you |
-| 3 | `gate_*` tables carry default `GRANT ALL` to `authenticated`; guard rails are trigger- and RPC-based rather than column-privilege-based | no exploit found — cross-tenant writes are blocked by RLS + triggers | recommended hardening in Phase 7 |
-| 4 | Password minimum length is 6 in Supabase Auth; the UI enforces 10 | API-level signups could be weaker | Phase 7 |
-| 5 | No 2FA, no session device list, no signed-update verification | documented as not-yet-built in the UI | Phase 7 |
-| 6 | Account deletion is a support-assisted request, not self-service | deliberate: needs re-auth + grace period | Phase 7 |
-| 7 | Billing is not connected | plan upgrades applied manually | Phase 4/7 |
-| 8 | Transactional email uses Supabase defaults | deliverability/rebranding needed (custom SMTP) | Phase 7 |
-| 9 | No automated UI/browser tests — Chromium cannot run in this sandbox (no root for system libs) | server-rendered output verified via HTTP instead | Phase 7 CI |
+| 1 | Supabase free plan is at its project cap, so Gate shares a project with the legacy AgentPlus site | namespace isolation is strict (`gate_*`), but a dedicated project is better for production | you |
+| 2 | `gate_*` tables carry default `GRANT ALL` to `authenticated`; guard rails are trigger- and RPC-based rather than column-privilege-based | no exploit found — cross-tenant writes are blocked by RLS + triggers | recommended hardening in Phase 7 |
+| 3 | Password minimum length is 6 in Supabase Auth; the UI enforces 10 | API-level signups could be weaker | Phase 7 |
+| 4 | No 2FA, no session device list, no signed-update verification | documented as not-yet-built in the UI | Phase 7 |
+| 5 | Account deletion is a support-assisted request, not self-service | deliberate: needs re-auth + grace period | Phase 7 |
+| 6 | Billing is not connected | plan upgrades applied manually | Phase 4/7 |
+| 7 | Transactional email uses Supabase defaults | deliverability/rebranding needed (custom SMTP) | Phase 7 |
+| 8 | No automated UI/browser tests — Chromium cannot run in this sandbox (no root for system libs) | server-rendered output verified via HTTP instead | Phase 7 CI |
 
 ---
 
