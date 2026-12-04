@@ -8,6 +8,7 @@ import (
 
 	"github.com/skiblackk/AgentPlusGate/gateway/internal/api"
 	"github.com/skiblackk/AgentPlusGate/gateway/internal/config"
+	"github.com/skiblackk/AgentPlusGate/gateway/internal/hostinfo"
 	"github.com/skiblackk/AgentPlusGate/gateway/internal/logging"
 	"github.com/skiblackk/AgentPlusGate/gateway/internal/tunnel"
 )
@@ -174,14 +175,22 @@ func (r *Runner) report(ctx context.Context, want *api.TunnelDesired, up bool, s
 		logging.Info("reporting tunnel state with NO peers", "interface_up", up)
 	}
 
+	// The endpoint is what a phone dials. Without it no client can reach this
+	// host, so it is reported every time, and left empty when it cannot be
+	// determined rather than guessed.
+	host := hostinfo.Collect()
+	endpoint := hostinfo.Endpoint(want.Gateway.ListenPort)
+
 	res, err := r.client.ReportTunnel(r.state.AuthToken(), api.TunnelReport{
-		Nonce:       nonce,
-		Timestamp:   time.Now().UTC().Format(time.RFC3339),
-		InterfaceUp: up,
-		ListenPort:  want.Gateway.ListenPort,
-		PublicKey:   pub,
-		LANSubnet:   want.LANSubnet,
-		Peers:       peers,
+		Nonce:        nonce,
+		Timestamp:    time.Now().UTC().Format(time.RFC3339),
+		InterfaceUp:  up,
+		ListenPort:   want.Gateway.ListenPort,
+		PublicKey:    pub,
+		Endpoint:     endpoint,
+		LANInterface: host.LANInterface,
+		LANSubnet:    want.LANSubnet,
+		Peers:        peers,
 	})
 	if err != nil {
 		logging.Warn("tunnel report rejected", "error", err.Error())

@@ -1,23 +1,28 @@
 package hostinfo
 
 import (
+	"io"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
+	"time"
 )
 
 // Info describes the host the agent is running on. Everything here is either
 // read-only facts about the machine or values the operator supplied; nothing is
 // invented or hardcoded.
 type Info struct {
-	Hostname   string
-	OSName     string
-	OSVersion  string
-	HardwareID string
-	LANSubnet  string
-	WANIP      string
+	Hostname     string
+	OSName       string
+	OSVersion    string
+	HardwareID   string
+	LANSubnet    string
+	LANInterface string
+	WANIP        string
 }
 
 // Collect gathers host facts. Individual lookups degrade independently: a
@@ -45,7 +50,7 @@ func Collect() Info {
 		}
 	}
 
-	info.LANSubnet = lanSubnet()
+	info.LANInterface, info.LANSubnet = lanInterfaceAndSubnet()
 	info.WANIP = wanIP()
 	return info
 }
@@ -102,15 +107,22 @@ func osRelease() (name, version string) {
 	return name, version
 }
 
-// lanSubnet returns the CIDR of the interface that owns the default route.
-// It is an informational value only; the server never grants access from it.
-func lanSubnet() string {
+// lanInterfaceAndSubnet returns the name and CIDR of the first usable IPv4
+// interface. This is the network the gateway will expose to approved devices,
+// so the server stores what the host actually reports rather than guessing.
+//
+// The tunnel interface itself is skipped: reporting apg0 as "the home LAN"
+// would create a tunnel that only reaches the tunnel.
+func lanInterfaceAndSubnet() (name, subnet string) {
 	ifaces, err := net.Interfaces()
 	if err != nil {
-		return ""
+		return "", ""
 	}
 	for _, iface := range ifaces {
 		if iface.Flags&net.FlagLoopback != 0 || iface.Flags&net.FlagUp == 0 {
+			continue
+		}
+		if strings.HasPrefix(iface.Name, "apg") || strings.HasPrefix(iface.Name, "wg") {
 			continue
 		}
 		addrs, err := iface.Addrs()
@@ -120,11 +132,15 @@ func lanSubnet() string {
 		for _, addr := range addrs {
 			if ipnet, ok := addr.(*net.IPNet); ok && ipnet.IP.To4() != nil {
 				ones, _ := ipnet.Mask.Size()
-				return ipnet.IP.Mask(ipnet.Mask).String() + "/" + itoa(ones)
+				// Only private ranges count as a home LAN.
+				if !ipnet.IP.IsPrivate() {
+					continue
+				}
+				return iface.Name, ipnet.IP.Mask(ipnet.Mask).String() + "/" + itoa(ones)
 			}
 		}
 	}
-	return ""
+	return "", ""
 }
 
 // wanIP reports the host's own non-loopback IPv4 address. It is NOT a public
@@ -152,4 +168,57 @@ func itoa(i int) string {
 		i /= 10
 	}
 	return string(b)
+}
+
+// PublicIP returns this host's public IPv4 address, as seen from outside.
+//
+// This is the one place the agent contacts a third party. It is unavoidable: a
+// machine behind NAT cannot discover its own public address by inspection, and
+// the alternative is asking the user to look it up and type it in. Three
+// well-known, plain-text services are tried in order; the first answer wins. The
+// result is cached for the lifetime of the process because it changes rarely.
+//
+// If none answer, we return "" and the server reports the endpoint as unknown —
+// which is honest and visible, rather than a guessed address that silently
+// fails to connect.
+var (
+	publicIPOnce   sync.Once
+	publicIPCached string
+)
+
+func PublicIP() string {
+	publicIPOnce.Do(func() {
+		client := &http.Client{Timeout: 4 * time.Second}
+		for _, url := range []string{
+			"https://api.ipify.org",
+			"https://ifconfig.me/ip",
+			"https://icanhazip.com",
+		} {
+			resp, err := client.Get(url)
+			if err != nil {
+				continue
+			}
+			body, err := io.ReadAll(io.LimitReader(resp.Body, 128))
+			resp.Body.Close()
+			if err != nil {
+				continue
+			}
+			candidate := strings.TrimSpace(string(body))
+			if ip := net.ParseIP(candidate); ip != nil && ip.To4() != nil {
+				publicIPCached = candidate
+				return
+			}
+		}
+	})
+	return publicIPCached
+}
+
+// Endpoint builds the host:port a client should dial, or "" when the public
+// address could not be determined.
+func Endpoint(listenPort int) string {
+	ip := PublicIP()
+	if ip == "" || listenPort <= 0 {
+		return ""
+	}
+	return net.JoinHostPort(ip, itoa(listenPort))
 }

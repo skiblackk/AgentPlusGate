@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import {
   AlertCircle,
   Apple,
+  Wifi,
   CheckCircle2,
   Globe,
   Laptop,
@@ -21,6 +22,7 @@ import { apiFetch } from '@/lib/api-client';
 import { cn, platformLabel, relativeTime } from '@/lib/cn';
 import type { Device, Permission } from '@/lib/types';
 import { Card, DeviceStatusChip, EmptyState, Notice } from '@/components/dashboard/ui';
+import { ConnectDevicePanel } from '@/components/dashboard/connect-device-panel';
 
 const PLATFORMS = ['windows', 'macos', 'linux', 'android', 'ios', 'web'] as const;
 
@@ -58,6 +60,9 @@ export function DevicesManager({
   });
 
   const activeCount = devices.filter((d) => d.status !== 'revoked').length;
+  const [connecting, setConnecting] = useState<{ id: string; name: string; platform: string } | null>(
+    null,
+  );
   const atLimit = limit > 0 && activeCount >= limit;
 
   async function register(e: React.FormEvent) {
@@ -222,6 +227,14 @@ export function DevicesManager({
                       </button>
                     )}
                     {d.status === 'approved' && (
+                      <button
+                        onClick={() => setConnecting({ id: d.id, name: d.name, platform: d.platform })}
+                        className="btn-primary text-xs"
+                      >
+                        <Wifi className="h-3.5 w-3.5" /> Connect
+                      </button>
+                    )}
+                    {d.status === 'approved' && (
                       <button onClick={() => patch(d.id, { status: 'suspended' }, `suspend:${d.id}`)}
                         disabled={busy === `suspend:${d.id}`} className="btn-secondary text-xs">
                         {busy === `suspend:${d.id}` ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ShieldOff className="h-3.5 w-3.5" />}
@@ -285,6 +298,14 @@ export function DevicesManager({
             );
           })}
         </div>
+      )}
+      {connecting && (
+        <ConnectDevicePanel
+          deviceId={connecting.id}
+          deviceName={connecting.name}
+          platform={connecting.platform}
+          onClose={() => setConnecting(null)}
+        />
       )}
     </div>
   );
