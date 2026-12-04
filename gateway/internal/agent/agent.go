@@ -13,6 +13,7 @@ import (
 	wgcrypto "github.com/skiblackk/AgentPlusGate/gateway/internal/crypto"
 	"github.com/skiblackk/AgentPlusGate/gateway/internal/hostinfo"
 	"github.com/skiblackk/AgentPlusGate/gateway/internal/logging"
+	"github.com/skiblackk/AgentPlusGate/gateway/internal/tunnel"
 )
 
 // Version is the agent build version, injected at link time (-X).
@@ -173,6 +174,10 @@ func (r *Runner) Run(ctx context.Context) error {
 		}
 		logging.Debug("heartbeat accepted", "status", res.Status, "rtt_ms", time.Since(started).Milliseconds())
 
+		// Heartbeat accepted means we are authorised; now make reality match
+		// intent. Failures here are logged and retried, never fabricated away.
+		r.reconcile(ctx)
+
 		if !sleepCtx(ctx, interval) {
 			logging.Info("agent stopping")
 			return nil
@@ -194,12 +199,11 @@ func (r *Runner) beat(ctx context.Context, info hostinfo.Info) (*api.HeartbeatRe
 		SelfCheck:     "ok",
 		WANIP:         info.WANIP,
 		LANSubnet:     info.LANSubnet,
-		// WireGuard interface management lands in Phase 3. Reporting false here
-		// is an honest fact about this build, not a placeholder for a guessed
-		// value.
-		WGInterfaceUp: false,
-		WGPeerCount:   0,
-		ActiveTunnels: 0,
+		// Read the kernel, not a cached flag. If the interface is gone, this
+		// says so on the very next beat.
+		WGInterfaceUp: tunnel.IsUp(),
+		WGPeerCount:   livePeerCount(),
+		ActiveTunnels: liveActiveTunnels(),
 		Details: map[string]any{
 			"hostname":   info.Hostname,
 			"arch":       info.OSVersion,
@@ -309,3 +313,27 @@ func Logout() error { return config.Clear() }
 
 // Ensure fmt is used even if the compiler flags an unused import in future edits.
 var _ = fmt.Sprintf
+
+// livePeerCount and liveActiveTunnels answer from the kernel. Both return 0
+// when there is no interface, which is the truthful answer in that case.
+func livePeerCount() int {
+	stats, err := tunnel.Stats()
+	if err != nil {
+		return 0
+	}
+	return len(stats)
+}
+
+func liveActiveTunnels() int {
+	stats, err := tunnel.Stats()
+	if err != nil {
+		return 0
+	}
+	n := 0
+	for _, s := range stats {
+		if !s.LastHandshake.IsZero() && time.Since(s.LastHandshake) < 2*time.Minute {
+			n++
+		}
+	}
+	return n
+}

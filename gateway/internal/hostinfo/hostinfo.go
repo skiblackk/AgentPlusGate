@@ -73,6 +73,9 @@ func machineID() string {
 				return id
 			}
 		}
+		// A private test/state directory may exist without a machine-id. Lacking
+		// one, fall through to the real host id rather than collapsing every
+		// such host into "host-<hostname>".
 	}
 	return ""
 }

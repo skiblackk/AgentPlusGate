@@ -274,3 +274,88 @@ func (c *Client) Health() (map[string]any, error) {
 	}
 	return out, nil
 }
+
+// ---------------------------------------------------------------------------
+// Tunnel provisioning (Phase 3)
+// ---------------------------------------------------------------------------
+
+// TunnelPeer is one device the server permits to reach this network.
+type TunnelPeer struct {
+	PeerID          string `json:"peer_id"`
+	DeviceID        string `json:"device_id"`
+	DevicePublicKey string `json:"device_public_key"`
+	AssignedIP      string `json:"assigned_ip"`
+	// GatewayAllowedIPs is the device's own tunnel address: what the gateway
+	// must use in `wg set ... allowed-ips`. Never the reach list.
+	GatewayAllowedIPs []string `json:"gateway_allowed_ips"`
+	// AllowedIPs is what the device may reach; it belongs in the device config,
+	// not on the gateway's peer entry.
+	AllowedIPs []string `json:"allowed_ips"`
+	State      string   `json:"state"`
+}
+
+// TunnelDesired is the server's answer to "what should this gateway be doing?".
+type TunnelDesired struct {
+	Gateway struct {
+		ID           string `json:"id"`
+		Address      string `json:"address"`
+		ListenPort   int    `json:"listen_port"`
+		LANInterface string `json:"lan_interface"`
+		PublicKey    string `json:"public_key"`
+	} `json:"gateway"`
+	Peers           []TunnelPeer `json:"peers"`
+	LANSubnet       string       `json:"lan_subnet"`
+	Ready           bool         `json:"ready"`
+	RequiredActions []string     `json:"required_actions"`
+}
+
+// PeerReport is one kernel-observed fact set.
+type PeerReport struct {
+	DevicePublicKey string `json:"device_public_key"`
+	LastHandshakeAt string `json:"last_handshake_at,omitempty"`
+	TransferRx      int64  `json:"transfer_rx"`
+	TransferTx      int64  `json:"transfer_tx"`
+}
+
+// TunnelReport is what the agent observed, not what it wishes were true.
+type TunnelReport struct {
+	Nonce        string       `json:"nonce"`
+	Timestamp    string       `json:"timestamp"`
+	InterfaceUp  bool         `json:"interface_up"`
+	ListenPort   int          `json:"listen_port,omitempty"`
+	PublicKey    string       `json:"public_key,omitempty"`
+	Endpoint     string       `json:"endpoint,omitempty"`
+	LANInterface string       `json:"lan_interface,omitempty"`
+	LANSubnet    string       `json:"lan_subnet,omitempty"`
+	Peers        []PeerReport `json:"peers"`
+}
+
+// TunnelReportResponse is the server's acknowledgement.
+type TunnelReportResponse struct {
+	Accepted             bool     `json:"accepted"`
+	PeersRecorded        int      `json:"peers_recorded"`
+	ConnectionsActivated []string `json:"connections_activated"`
+	ConnectionsDegraded  []string `json:"connections_degraded"`
+	InterfaceUp          bool     `json:"interface_up"`
+}
+
+// TunnelDesired fetches desired state. GET, so freshness travels in the query
+// string and the replay defence is identical to the other agent calls.
+func (c *Client) TunnelDesired(token, nonce, timestamp string) (*TunnelDesired, error) {
+	var out TunnelDesired
+	path := fmt.Sprintf("/api/v1/agent/tunnel?nonce=%s&timestamp=%s",
+		url.QueryEscape(nonce), url.QueryEscape(timestamp))
+	if err := c.do(http.MethodGet, path, nil, token, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// ReportTunnel uploads observed reality.
+func (c *Client) ReportTunnel(token string, req TunnelReport) (*TunnelReportResponse, error) {
+	var out TunnelReportResponse
+	if err := c.do(http.MethodPost, "/api/v1/agent/tunnel/report", req, token, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}

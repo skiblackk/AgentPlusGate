@@ -150,12 +150,16 @@ async function main() {
   const token = body.data?.token;
   rec('enrolment token issued', res.status === 201 && typeof token === 'string' && token.startsWith('agtk_'));
 
-  const stored = await fetch(`${SB}/rest/v1/gate_gateway_enrollments?select=token_hash`, {
-    headers: { apikey: SR, Authorization: `Bearer ${SR}` },
-  }).then((r) => r.json());
+  // Scope to THIS gateway: other suites create enrolments too, and asserting on
+  // the whole table made this check depend on test order.
+  const stored = await fetch(
+    `${SB}/rest/v1/gate_gateway_enrollments?select=token_hash,network_id&network_id=eq.${netId}`,
+    { headers: { apikey: SR, Authorization: `Bearer ${SR}` } },
+  ).then((r) => r.json());
   const hashed = await (await import('node:crypto')).createHash('sha256').update(token).digest('hex');
   rec('database stores the token hash, never the token',
-    stored.length === 1 && stored[0].token_hash === hashed && !JSON.stringify(stored).includes(token));
+    Array.isArray(stored) && stored.length >= 1 && stored.some((r) => r.token_hash === hashed) &&
+      !JSON.stringify(stored).includes(token));
 
   // --- owner B cannot mint a token for A's gateway
   res = await call(B, `/api/v1/gateways/${gwId}/enrollment`, { method: 'POST' });

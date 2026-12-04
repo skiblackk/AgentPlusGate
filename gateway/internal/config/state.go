@@ -34,8 +34,12 @@ type State struct {
 }
 
 func StateDirPath() string {
-	if dir := os.Getenv("AGENTPLUS_STATE_DIR"); dir != "" {
-		return dir
+	// AGENTPLUS_ETC_DIR is the documented override (tests and packaging use it);
+	// AGENTPLUS_STATE_DIR is kept because earlier test suites set it.
+	for _, env := range []string{"AGENTPLUS_ETC_DIR", "AGENTPLUS_STATE_DIR"} {
+		if dir := os.Getenv(env); dir != "" {
+			return dir
+		}
 	}
 	return DefaultStateDir
 }
@@ -118,4 +122,49 @@ func Clear() error {
 		}
 	}
 	return firstErr
+}
+
+// ---------------------------------------------------------------------------
+// WireGuard key material
+// ---------------------------------------------------------------------------
+//
+// The private key lives beside the agent state, in a 0600 file, and is never
+// logged, transmitted, or included in `status` output. `wg` reads it directly
+// from the file.
+
+// WireGuardKeyPath is where this host's private key is stored.
+func WireGuardKeyPath() (string, error) {
+	dir := StateDirPath()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", fmt.Errorf("create state dir: %w", err)
+	}
+	return filepath.Join(dir, "wg-private.key"), nil
+}
+
+// ReadPrivateKey returns the stored private key, or "" when none exists.
+func ReadPrivateKey(path string) (string, error) {
+	b, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("read key: %w", err)
+	}
+	return strings.TrimSpace(string(b)), nil
+}
+
+// WritePrivateKey stores the key with 0600 permissions. Written to a temp file
+// and renamed so a partial write can never leave a truncated key behind.
+func WritePrivateKey(path, key string) error {
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, []byte(key+"\n"), 0o600); err != nil {
+		return fmt.Errorf("write key: %w", err)
+	}
+	if err := os.Chmod(tmp, 0o600); err != nil {
+		return fmt.Errorf("chmod key: %w", err)
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		return fmt.Errorf("install key: %w", err)
+	}
+	return nil
 }
