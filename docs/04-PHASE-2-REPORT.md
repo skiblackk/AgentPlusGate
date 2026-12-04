@@ -422,6 +422,68 @@ the interface is destroyed.
 
 ---
 
+## 9e. Connect a phone today — WireGuard profile export
+
+**Decision:** rather than waiting for the native clients, the same tunnel is now
+exportable as a standard WireGuard profile. A phone imports it into the official
+WireGuard app and is connected. Nothing here is throwaway: the Tauri and Flutter
+clients will consume the identical configuration.
+
+### The path a person takes
+
+1. Open **Devices**, approve the phone, grant it access (the existing permission matrix).
+2. Press **Connect**. The browser generates a keypair with WebCrypto (X25519).
+3. Scan the QR code with the WireGuard app, or download the `.conf`.
+4. The dashboard shows the device connected only once a real handshake arrives.
+
+### What makes it safe
+
+- **The private key is generated on the device.** Only the public half is registered.
+  It is never stored, never logged, and we cannot recover it. A database breach does
+  not expose anyone's tunnel.
+- **A key grants nothing by itself.** The device must still be approved, and the
+  permission matrix must still allow the mode. Both are enforced in the database
+  function the profile endpoint calls, so calling the API directly does not help.
+- **Key material is never cached**: the profile response carries `no-store`.
+- **No placeholder endpoints.** If the gateway has not reported a public address, the
+  endpoint returns `409 endpoint_unknown` with an explanation instead of a config that
+  would silently fail on the phone.
+
+### Two real bugs this work uncovered
+
+Both were invisible to code review and to any test that merely inspected the config:
+
+1. **The address allocator handed out the gateway's own IP.** It started at
+   `100.64.0.1`, which is the gateway. The first client on every network was given
+   that address, so its traffic looped back into the host: a peer that never
+   handshakes, and traffic delivered to the wrong machine. Migration `0010` starts
+   clients at `.2`, reserves `.1`, reuses freed addresses, and adds a `CHECK`
+   constraint so it cannot regress.
+2. **A device could get a profile before approval.** Fixed by provisioning through
+   `gate_provision_device_tunnel()`, which re-checks approval and the allow rule and
+   returns `403 device_not_approved`.
+
+### Verified (`tests/connect.e2e.test.mjs`, 16/16)
+
+Account → network → gateway → agent running → device → **pending device refused a
+profile** → approve → device registers only its public key → `.conf` issued with a real
+discovered endpoint (`136.86.215.159:51820` in the test run) → QR code generated →
+**that exact config loaded into a real WireGuard client and used to fetch a page over
+the tunnel** → no-store headers present.
+
+### What the user still needs
+
+1. **A Linux host at home** running the agent (Pi, mini-PC, or a container-capable
+   router). Nothing else works without it.
+2. **A port opened** for UDP 51820 on the home router, forwarded to that host, if the
+   ISP does not already pass it.
+3. **The WireGuard app** on the phone, from the official store listing.
+
+Known limitation, stated plainly: this is one-tunnel-per-device with no DNS push and no
+split-tunnel UI. The native clients add those; the export path does not need to.
+
+---
+
 ## 10. Next development phase
 
 **Phase 3 — Home Network Anywhere (the tunnel itself).** Planned, not started:
