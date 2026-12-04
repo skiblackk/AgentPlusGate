@@ -358,6 +358,70 @@ sign-in `200`, `/register` and `/login` `200`. Phase 1 regressions unchanged at 
 
 ---
 
+## 9d. Phase 3 started — the data plane (real WireGuard)
+
+**Question that prompted this:** "can the current system enable me to access my home wifi
+through my phone when I am not around my house?" At the time the honest answer was **no**.
+The agent enrolled and heartbeated; it never created an interface, and there was no client.
+
+The gateway half of that is now built and verified against a real kernel.
+
+### What now exists
+
+| Piece | State |
+| --- | --- |
+| `gateway/internal/tunnel` — programs and inspects `apg0` | built, 6 tests against the real kernel |
+| Agent reconciliation loop (fetch intent → program → report reality) | built |
+| `GET /api/v1/agent/tunnel` — approved peers only | built |
+| `POST /api/v1/agent/tunnel/report` — kernel facts only | built |
+| `gate_tunnel_peers` + two guard triggers (migration `0008`) | applied |
+| Connection lifecycle driven by real handshakes | verified |
+| Device/client that a phone can run | **still missing** (Phase 6) |
+
+### The honesty rules, enforced
+
+1. A peer can only exist for an **approved** device with an explicit **allow rule** — a
+   database trigger, not an API convention. Verified: an unpermitted device is refused 403.
+2. Only a **real handshake** may make a connection `active`. The agent reports a
+   zero timestamp when none has happened, and the server ignores any boolean claim.
+3. Only the gateway may write tunnel state; a browser session that tries is rejected by
+   `gate_tunnel_peers_guard_reality()`.
+4. The private key is generated **on the host**, stored `0600`, and never transmitted.
+   The server only ever holds the public half.
+
+### Three real bugs the end-to-end test caught
+
+Each of these would have shipped as "the tunnel is up but nothing works":
+
+- The gateway was given the peer's **reach list** (the LAN) as `allowed-ips` instead of
+  the device's **own tunnel IP**. WireGuard then drops every packet as unattributable:
+  handshake never completes, no error anywhere.
+- `wg set` installs **no routes** — `wg-quick` normally derives them. Without one, replies
+  from the home network had nowhere to go. Routes are now added explicitly, and *after*
+  link-up, because the kernel refuses a route through a device that is down.
+- A stale agent bound to the same gateway silently pruned peers every tick, which looks
+  exactly like a broken tunnel. The test harness now kills strays first.
+
+### Verified end to end (`tests/tunnel.e2e.test.mjs`, 20/20)
+
+Account → network → gateway → approval → enrolment token → **real agent binary** → real
+`apg0` interface → real device peer → an isolated network namespace acting as the phone
+over a veth link → real handshake → **real HTTP 200 through the tunnel** → the dashboard
+connection becoming `active` only after that handshake → and leaving the active state when
+the interface is destroyed.
+
+### What is still required before it works for a real phone
+
+1. **Something at home to run the agent.** The user has no host yet; the agent needs a
+   Linux box (Raspberry Pi, mini-PC, or a router that can run containers) as root.
+2. **Device-side client.** Either the Tauri/Flutter apps (chosen direction, Phase 5–6) or,
+   much sooner, exporting a WireGuard profile the phone imports into the official app.
+3. **Reachability.** The user reports a public IP, so `wg_endpoint` can be the real
+   address; that column exists and the agent reports it.
+4. **Revocation teardown** beyond the peer level (Phase 3, second half).
+
+---
+
 ## 10. Next development phase
 
 **Phase 3 — Home Network Anywhere (the tunnel itself).** Planned, not started:
